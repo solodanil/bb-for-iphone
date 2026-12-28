@@ -20,7 +20,7 @@ nonisolated enum ProjectDetection: Hashable, Sendable {
 @Observable
 final class ProjectChoice {
     struct Source {
-        /// Модель на сервере запускается дольше секунды, поэтому будим её, пока человек ещё пишет.
+        /// Сервер готовит список проектов и соединение с моделью, поэтому будим его, пока человек ещё пишет.
         let warm: () async throws -> Void
         let detect: (String) async throws -> ProjectDetection
     }
@@ -44,7 +44,7 @@ final class ProjectChoice {
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private let patience: Duration
 
-    init(source: Source, pause: Duration = .milliseconds(600), patience: Duration = .seconds(4)) {
+    init(source: Source, pause: Duration = .milliseconds(300), patience: Duration = .seconds(4)) {
         self.source = source
         self.pause = pause
         self.patience = patience
