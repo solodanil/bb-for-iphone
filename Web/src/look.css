@@ -1,0 +1,474 @@
+/* Вид карточек: белая карточка в тонкой рамке, серые плитки, чёрные капсулы, синие графики.
+   Правила стоят вне слоёв, поэтому сильнее классов плагина. Плагин без своих атрибутов,
+   так что узнаём его части по роли, а где роли нет — по характерному классу. */
+:root {
+  --tile: #f1f1f1;
+  --hairline: #e4e4e6;
+  --primary: #181818;
+  --primary-foreground: #ffffff;
+  --muted: #ececec;
+  --muted-foreground: #6b6b70;
+  --subtle-foreground: #8e8e93;
+  --border: var(--hairline);
+  --input: #dcdcdf;
+  --surface-recessed: var(--tile);
+  --surface-recessed-solid: var(--tile);
+  --timeline-accent: #3b7ff5;
+  --success: #2e7d32;
+  --success-foreground: #2e7d32;
+  --knob-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.16);
+  --code-back: #f8f8f8;
+  --ink-string: #b9382f;
+  --ink-number: #2563c9;
+  --ink-keyword: #8a3fc7;
+}
+
+.dark {
+  --tile: #2a2a2d;
+  --hairline: #3a3a3d;
+  --primary: #f4f4f5;
+  --primary-foreground: #1c1c1e;
+  --muted: #3a3a3d;
+  --muted-foreground: #ababb2;
+  --subtle-foreground: #8b8b93;
+  --input: #48484c;
+  --timeline-accent: #6aa1ff;
+  --destructive: #ff7a73;
+  --destructive-foreground: #1c1c1e;
+  --success: #7cc98a;
+  --success-foreground: #7cc98a;
+  --knob-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.45);
+  --code-back: #232326;
+  --ink-string: #ff9d94;
+  --ink-number: #82b4ff;
+  --ink-keyword: #cfa2ff;
+}
+
+/* Карточка и плитки внутри неё */
+#root section.rounded-xl.border {
+  padding: 16px;
+  border-radius: 22px;
+}
+
+#root section.rounded-xl.border > div > h3 {
+  font-size: 1.0625rem;
+  line-height: 1.375rem;
+  letter-spacing: -0.02em;
+}
+
+#root section.bg-surface-recessed {
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+}
+
+/* Показатель: серая плитка, число крупно */
+#root div:has(> span.text-xl.tabular-nums) {
+  height: 100%;
+  padding: 11px 12px 12px;
+  border-radius: 12px;
+  background: var(--tile);
+}
+
+#root section.bg-surface-recessed div:has(> span.text-xl.tabular-nums) {
+  padding: 0;
+  background: none;
+}
+
+#root .grid:has(> div span.text-xl.tabular-nums):not(:has(section)) {
+  gap: 8px;
+}
+
+/* Плитки одного ряда одной высоты, сколько бы обёрток ни было внутри. */
+#root .grid:not(:has(section)) div:has(span.text-xl.tabular-nums) {
+  display: flex;
+  flex-direction: column;
+}
+
+#root .grid:not(:has(section)) div:has(span.text-xl.tabular-nums) > div {
+  flex: 1;
+}
+
+#root span.text-xl.tabular-nums {
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+}
+
+/* Кнопки: капсулы, главная чёрная */
+#root button.h-8.px-3 {
+  height: auto;
+  min-height: 36px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+}
+
+/* Что ответ попадёт в поле ввода, видно и так. */
+#root button.h-8.px-3 > [data-icon="Sent"]:last-child {
+  display: none;
+}
+
+#root button.h-8.px-3.bg-foreground {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+#root button[aria-pressed="true"].h-8.px-3 {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+
+/* Поля ввода */
+#root :is(input[type="text"], input[type="date"], select).h-8 {
+  height: 40px;
+  padding-inline: 16px;
+  border-color: var(--input);
+  border-radius: 999px;
+  box-shadow: none;
+  /* Меньше 16px iPhone приближает страницу при касании поля. */
+  font-size: max(1rem, 16px);
+}
+
+#root select.h-8 {
+  padding-right: 38px;
+}
+
+#root select + [data-icon] {
+  right: 15px;
+}
+
+#root input[type="date"].h-8 {
+  max-width: none;
+}
+
+#root textarea {
+  min-height: 84px;
+  padding: 10px 14px;
+  border-color: var(--input);
+  border-radius: 14px;
+  box-shadow: none;
+  font-size: max(1rem, 16px);
+  line-height: 1.4;
+}
+
+#root ::placeholder {
+  color: var(--subtle-foreground);
+}
+
+/* Списки с выбором: круглые отметки, строка под палец */
+#root :is([role="radio"], [role="checkbox"]):is(.px-1\.5) {
+  align-items: flex-start;
+  gap: 12px;
+  padding-block: 6px;
+  font-size: 1.0625rem;
+  line-height: 1.4rem;
+}
+
+#root :is([role="radio"], [role="checkbox"]).px-1\.5 > span[aria-hidden]:first-child {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 999px;
+}
+
+#root :is([role="radio"], [role="checkbox"]) > span[aria-hidden].border:not(.bg-primary):not(.absolute),
+#root button[role="switch"] > span.border {
+  border-color: var(--input);
+}
+
+#root [role="radio"].px-1\.5 > span[aria-hidden] > span {
+  width: 8px;
+  height: 8px;
+}
+
+/* Сегменты: без подложки, выбранный — серая капсула */
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  gap: 4px;
+  padding: 0;
+  background: none;
+}
+
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 > button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 0.9375rem;
+  line-height: 1.2;
+}
+
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 > button[aria-checked="true"] {
+  background: var(--muted);
+}
+
+/* Ползунок */
+#root input[type="range"] {
+  height: 6px;
+  margin-block: 11px;
+}
+
+#root input[type="range"]::-webkit-slider-thumb {
+  width: 36px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: var(--knob-shadow);
+}
+
+#root input[type="range"]::-webkit-slider-thumb:active {
+  transform: scale(1.06);
+}
+
+/* Счётчик */
+#root .inline-flex.h-8.select-none.items-stretch {
+  height: 40px;
+  border-color: var(--input);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+#root .inline-flex.h-8.select-none.items-stretch > button {
+  width: 44px;
+}
+
+#root button[role="switch"] {
+  gap: 10px;
+  font-size: 1.0625rem;
+}
+
+#root button[role="switch"] > span:first-child {
+  width: 46px;
+  height: 28px;
+  border-color: transparent;
+}
+
+#root button[role="switch"] > span:first-child > span {
+  width: 24px;
+  height: 24px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  transform: translateX(1px);
+  translate: none;
+}
+
+#root button[role="switch"][aria-checked="true"] > span:first-child > span {
+  transform: translateX(19px);
+}
+
+.dark #root button[role="switch"][aria-checked="true"] > span:first-child > span {
+  background: #1c1c1e;
+}
+
+/* Полосы */
+#root [role="progressbar"] {
+  height: 8px;
+}
+
+#root [role="progressbar"] > [class*="timeline-accent"] {
+  background: var(--primary);
+}
+
+/* Варианты плитками и картинки */
+#root :is([role="radio"], [role="checkbox"]).rounded-lg.border {
+  border-radius: 14px;
+}
+
+#root :is([role="radio"], [role="checkbox"]).rounded-lg.border span.shrink-0.border {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+}
+
+#root img.rounded-lg,
+#root :is(button, span, div, figure).rounded-lg:has(> img),
+#root [data-genui-fence] .rounded-md:has(> img) {
+  border-radius: 14px;
+}
+
+/* Таблица: только горизонтальные линии */
+#root th {
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+#root td {
+  border-color: var(--hairline);
+}
+
+#root td:first-child {
+  font-weight: 400;
+}
+
+/* Вкладки: капсулы, как сегменты */
+#root [role="tablist"] {
+  gap: 4px;
+  border: 0;
+}
+
+#root [role="tab"] {
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+#root [role="tab"]::after {
+  display: none;
+}
+
+#root [role="tab"][aria-selected="true"] {
+  background: var(--muted);
+}
+
+/* Код */
+#root .rounded-lg.border:has(> .h-8.bg-surface-recessed) {
+  border-radius: 20px;
+  background: var(--code-back);
+}
+
+#root .rounded-lg.border > .h-8.bg-surface-recessed {
+  height: 40px;
+  padding-inline: 16px 8px;
+  border: 0;
+  background: none;
+  font-size: 0.8125rem;
+}
+
+#root .rounded-lg.border > .h-8.bg-surface-recessed .font-mono {
+  font-family: var(--font-sans);
+}
+
+#root .rounded-lg.border:has(> .h-8.bg-surface-recessed) .bb-code {
+  padding: 2px 16px 14px;
+}
+
+.bb-prose > pre {
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--code-back);
+}
+
+[data-ink="comment"] {
+  color: var(--muted-foreground);
+}
+
+[data-ink="string"] {
+  color: var(--ink-string);
+}
+
+[data-ink="number"] {
+  color: var(--ink-number);
+}
+
+[data-ink="keyword"] {
+  color: var(--ink-keyword);
+}
+
+.bb-prose :not(pre) > code {
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
+/* Ссылки: цветом текста, с точечным подчёркиванием */
+.bb-prose a,
+#root a.underline {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--subtle-foreground);
+  text-underline-offset: 0.22em;
+}
+
+.bb-prose blockquote {
+  padding-left: 12px;
+  border-left: 4px solid var(--hairline);
+  border-radius: 2px;
+}
+
+/* Следующий вопрос: стрелка и точечное подчёркивание вместо строк с линиями */
+#root li:has(> button.group\/follow) {
+  border: 0;
+}
+
+#root button.group\/follow {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 10px;
+  color: var(--foreground);
+}
+
+#root button.group\/follow > span {
+  flex: 0 1 auto;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--subtle-foreground);
+  text-underline-offset: 0.22em;
+}
+
+/* Метки */
+#root span.rounded-full.text-\[11px\].font-medium {
+  padding: 3px 9px;
+  font-size: 0.8125rem;
+}
+
+/* План, решение, изменения: у них своя рамка с шапкой */
+#root section.overflow-hidden.rounded-lg.border {
+  border-radius: 22px;
+}
+
+#root section.overflow-hidden.rounded-lg.border > :first-child {
+  padding: 14px 12px 8px;
+  border-bottom: 0;
+  background: none;
+}
+
+#root section.overflow-hidden.rounded-lg.border > :first-child :is(h3, .font-medium) {
+  font-weight: 600;
+}
+
+/* Карты и картинки */
+#root .overflow-hidden.rounded-lg.border.bg-surface-recessed {
+  border-radius: 16px;
+}
+
+#root .size-4.rounded-\[4px\].border {
+  border-radius: 999px;
+}
+
+#root [role="tablist"] {
+  background: none;
+}
+
+#root .uppercase {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Пока ничего не выбрано, капсулу видно по рамке: иначе варианты похожи на обычный текст. */
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5:not(:has([aria-checked="true"])) > button {
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+/* «In your message»: ответ и так виден в поле ввода. */
+#root [data-genui-question] > p[role="status"].text-xs {
+  display: none;
+}
+
+/* На весь экран страница занимает и поля у чёлки: содержимое от них отступает само. */
+dialog.fixed.inset-0.size-full {
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}

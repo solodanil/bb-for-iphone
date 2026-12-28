@@ -1,0 +1,8 @@
+// Подпись и имя приложения. Чтобы собрать под своей командой, не меняйте этот файл:
+// скопируйте Config/Local.xcconfig.example в Config/Local.xcconfig, git его не видит.
+BB_TEAM_ID = G43WR7U5XK
+BB_BUNDLE_ID = SoloSystems.BBApp
+
+#include? "Local.xcconfig"
+
+DEVELOPMENT_TEAM = $(BB_TEAM_ID)

@@ -1,0 +1,7 @@
+{
+  "keyId": "ABC123DEFG",
+  "teamId": "ABCDE12345",
+  "keyFile": "apns.p8",
+  "bundleIds": ["com.example.bb"],
+  "port": 38920
+}

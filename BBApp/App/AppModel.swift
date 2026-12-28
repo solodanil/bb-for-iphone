@@ -1,0 +1,794 @@
+import SwiftUI
+import UIKit
+import Observation
+import WidgetKit
+
+/// Связывает вход, сокет, список тредов и открытую ленту.
+@Observable
+final class AppModel {
+    let sessions: SessionKeeper
+    private(set) var threads: [ThreadSummary] = []
+    private(set) var projects: [Project] = []
+    private(set) var folders: ProjectFolders?
+    private(set) var logos: [String: UIImage] = [:]
+    private(set) var listUpdatedAt: Date?
+    /// Сообщения, которые ждут своей очереди в открытом треде.
+    private(set) var queue: QueueStore?
+    /// Умеет ли агент открытого треда переписывать историю. В списке тредов этого нет.
+    private(set) var canEditMessages = false
+    /// Вопросы ждущих тредов и ответы на них с дома.
+    private(set) var homeQuestions: HomeQuestions!
+    private(set) var errands = ErrandBook()
+    private(set) var listError: APIError?
+    private(set) var hasLoadedList = false
+    private(set) var timeline: TimelineStore?
+    private(set) var realtime: RealtimeClient?
+    private(set) var outbox: Outbox!
+    private(set) var dictation: Dictation!
+    /// Вопросы агента в открытом треде.
+    private(set) var interactions: InteractionStore?
+    /// Подсказка ответа в открытом треде.
+    private(set) var suggestions: SuggestionStore?
+    /// Файлы, которые прикрепили, но ещё не отправили.
+    private(set) var draftAttachments: [String: [Attachment]] = [:]
+    private(set) var isCreating = false
+    /// «Сегодня», «Решения», «Задачи», «Расход» и «Виджеты».
+    private(set) var pages: PagesModel!
+    /// Код и вызовы карточек, которые агент вставляет в ответы.
+    @ObservationIgnored private(set) var cards: CardService!
+    /// Названия PR и тредов, на которые ссылаются сообщения.
+    @ObservationIgnored private(set) var mentions: MentionBook!
+    @ObservationIgnored private var tasksAskedAt = Date.distantPast
+    private(set) var newThreadProject: ProjectChoice!
+    let push: PushCenter
+    /// Последнее действие, которое не удалось: показываем один раз и забываем.
+    var actionError: String?
+
+    @ObservationIgnored private let cache: DiskCache
+    @ObservationIgnored private var api: BBAPI?
+    @ObservationIgnored private var device: DeviceCredential?
+    @ObservationIgnored private var listRefresh: Task<Void, Never>?
+    @ObservationIgnored private var listIsStale = false
+    @ObservationIgnored private var pendingArchive = PendingArchive()
+    @ObservationIgnored private var isActive = false
+    @ObservationIgnored private var drafts: [String: String] = [:]
+    /// Растёт, когда в черновики вернулся неотправленный ответ: открытый чат перечитывает поле ввода.
+    private(set) var returnedReplies = 0
+    @ObservationIgnored private var draftSaving: Task<Void, Never>?
+    @ObservationIgnored private var lostCreation: (project: String, text: String, at: Date, known: Set<String>)?
+    @ObservationIgnored private var addedProjects = 0
+    static let newThreadDraft = "new"
+    private static let errandsKey = "home.errands"
+    nonisolated static let personalProject = ProjectChoice.personal
+
+    init(sessions: SessionKeeper = SessionKeeper(), cache: DiskCache = DiskCache(), push: PushCenter = .shared) {
+        self.sessions = sessions
+        self.push = push
+        self.cache = cache
+        dictation = Dictation(transcribe: { [weak self] file in
+            guard let self else { throw APIError.signedOut }
+            return try await requireAPI().transcribe(file)
+        }, report: { [weak self] in self?.actionError = $0 })
+        pages = PagesModel { [weak self] in
+            guard let self else { throw APIError.signedOut }
+            return try requireAPI()
+        }
+        mentions = MentionBook(source: .init(
+            thread: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await requireAPI().thread($0).title
+            },
+            pull: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await requireAPI().pull($0)
+            }
+        ))
+        cards = CardService { [weak self] in
+            guard let self else { throw APIError.signedOut }
+            return try requireAPI()
+        }
+        newThreadProject = ProjectChoice(source: .init(
+            warm: { [weak self] in try await self?.requireAPI().warmDetection() },
+            detect: { [weak self] in try await self?.requireAPI().detectProject($0) ?? .unclear }
+        ))
+        homeQuestions = HomeQuestions(source: .init(
+            load: { [weak self] in
+                guard let self else { throw APIError.signedOut }
+                return try await requireAPI().interactions(thread: $0)
+            },
+            send: { [weak self] interaction, answers in
+                guard let self else { throw APIError.signedOut }
+                let api = try requireAPI()
+                if let decision = interaction.decisionId {
+                    try await api.answerDecision(decision, interaction, with: interaction.decisionAnswer(answers))
+                } else {
+                    try await api.resolve(interaction, with: interaction.resolution(answers))
+                }
+                refreshList()
+            },
+            stayAwake: { BackgroundTime.begin(expired: $0) },
+            report: { [weak self] in self?.actionError = $0 }
+        ))
+        errands = ErrandBook(stored: UserDefaults.standard.string(forKey: Self.errandsKey))
+        outbox = Outbox(source: .init(
+            upload: { [weak self] in try await self?.upload($0, thread: $1.threadId) ?? .null },
+            send: { [weak self] in try await self?.requireAPI().send($0) ?? .queued },
+            isDelivered: { [weak self] in try await self?.isDelivered($0) ?? false },
+            save: { await cache.save(outbox: $0) },
+            queueChanged: { [weak self] in self?.refreshQueue($0) }
+        ))
+        accessChanged()
+    }
+
+    var openThread: ThreadSummary? { timeline.flatMap { store in threads.first { $0.id == store.threadId } } ?? openedOutsideList }
+    /// Тред из поиска или только что созданный: в списке его ещё нет.
+    private var openedOutsideList: ThreadSummary?
+
+    func project(of thread: ThreadSummary) -> Project? { projects.first { $0.id == thread.projectId } }
+
+    func accessChanged() {
+        guard case .signedIn(let next) = sessions.state else {
+            shareAccess(nil)
+            closeThread()
+            realtime?.stop()
+            realtime = nil
+            listRefresh?.cancel()
+            listRefresh = nil
+            api = nil
+            device = nil
+            push.signedOut()
+            return
+        }
+        guard device != next else { return }
+        device = next
+        shareAccess(next)
+        let api = BBAPI(server: next.server, sessions: sessions)
+        self.api = api
+        let realtime = RealtimeClient { URLSessionSocket(request: try await api.socketRequest()) }
+        realtime.onEvent = { [weak self] in self?.handle($0) }
+        realtime.onConnect = { [weak self] in self?.connected() }
+        // Запрос списка продлит отвергнутую сессию или обнаружит, что телефон отключили.
+        realtime.onConnectFailure = { [weak self] in self?.refreshList() }
+        self.realtime = realtime
+        push.source = .init(
+            add: { try await api.addPushDevice(token: $0, label: $1) },
+            remove: { try await api.removePushDevice($0) },
+            isOnScreen: { [weak self] thread in
+                guard let self else { return false }
+                return isActive && isChatVisible && timeline?.threadId == thread
+            }
+        )
+        if isActive {
+            realtime.start()
+            Task { await push.refresh() }
+        }
+        Task {
+            await loadCachedList()
+            outbox.restore(await cache.outbox())
+            let used = outbox.messages.flatMap(\.attachments) + draftAttachments.values.flatMap(\.self)
+            await AttachmentFiles.removeAll(except: Set(used.map(\.id)))
+        }
+        refreshList()
+    }
+
+    /// Виджеты и уведомления ходят в bb сами, без приложения.
+    private func shareAccess(_ device: DeviceCredential?) {
+        if SharedAccess().share(device) { WidgetCenter.shared.reloadAllTimelines() }
+    }
+
+    func scenePhaseChanged(_ phase: ScenePhase) {
+        switch phase {
+        case .active:
+            guard !isActive else { return }
+            isActive = true
+            sessions.renewIfDue()
+            realtime?.resume()
+            Task { await push.refresh() }
+            takeUnsentReplies()
+            isListOutdated = true
+            timeline?.reload()
+            refreshList()
+            // Сигнал мог пройти мимо, пока приложение спало.
+            if let suggestions { Task { await suggestions.refresh() } }
+            outbox.wake()
+        case .background:
+            isActive = false
+            dictation.interrupt()
+            realtime?.suspend()
+            timeline?.flush()
+            timeline?.markStale()
+            saveDrafts()
+            // Пока приложение было открыто, могли ответить агенту, а виджеты этого не видели.
+            [WidgetKind.waiting, WidgetKind.limits].forEach(WidgetCenter.shared.reloadTimelines)
+        default:
+            break
+        }
+    }
+
+    func signOut() {
+        sessions.signOut()
+        accessChanged()
+        outbox.stop()
+        dictation.clear()
+        AttachmentFiles.remove(draftAttachments.values.flatMap(\.self))
+        draftAttachments = [:]
+        RemoteFiles.clear()
+        pages.clear()
+        cards.clear()
+        mentions.clear()
+        tasksAskedAt = .distantPast
+        newThreadProject.reset()
+        NewProjectMemory().clear()
+        threads = []
+        projects = []
+        folders = nil
+        logos = [:]
+        drafts = [:]
+        homeQuestions.clear()
+        errands = ErrandBook()
+        UserDefaults.standard.removeObject(forKey: Self.errandsKey)
+        listUpdatedAt = nil
+        hasLoadedList = false
+        Task { await cache.clear() }
+    }
+
+    /// Заход в чат: по нему лента решает, встать вниз или на начало непрочитанного ответа.
+    struct Visit: Equatable {
+        var thread = ""
+        var number = 0
+        var isUnread = false
+        /// О непрочитанном узнали уже после захода, когда обновился список.
+        var isLate = false
+        /// Номер сообщения, на которое вела ссылка.
+        var message: Int?
+    }
+
+    private(set) var visit = Visit()
+    /// Пока на экране список, ответы открытого треда остаются непрочитанными.
+    private(set) var isChatVisible = true
+    /// Список с диска или из фона: в открытом треде мог появиться ответ, о котором он не знает.
+    private var isListOutdated = true
+
+    func chatVisibilityChanged(_ isVisible: Bool) {
+        isChatVisible = isVisible
+        guard isVisible, let thread = openThread, thread.isUnread else { return }
+        enter(thread)
+        markRead(thread)
+    }
+
+    private func enter(_ thread: ThreadSummary, isLate: Bool = false, message: Int? = nil) {
+        // Если агент ещё работает или ждёт ответа, важнее то, что внизу.
+        let hasAnswer = thread.activity == .idle || thread.activity == .failed
+        visit = Visit(thread: thread.id, number: visit.number + 1, isUnread: thread.isUnread && hasAnswer, isLate: isLate, message: message)
+    }
+
+    func open(_ thread: ThreadSummary, message: Int? = nil) {
+        // Ответ с дома ещё можно было отменить: дальше человек решает уже в треде.
+        let started = homeQuestions.undo(thread.id)
+        enter(thread, message: message)
+        guard timeline?.threadId != thread.id else { return markRead(thread) }
+        timeline?.close()
+        queue = nil
+        canEditMessages = false
+        guard let api, let realtime else { return }
+        openedOutsideList = thread
+        let cache = cache
+        let store = TimelineStore(threadId: thread.id, source: .init(
+            latest: { try await api.timeline(thread: $0) },
+            older: { try await api.olderTimeline(thread: $0, before: $1) },
+            watch: { [weak realtime] in realtime?.watchTimeline(thread: $0, tag: $1) },
+            unwatch: { [weak realtime] in realtime?.unwatchTimeline(thread: $0) },
+            noteTag: { [weak realtime] in realtime?.noteTimelineTag(thread: $0, tag: $1) },
+            cached: { await cache.timeline(thread: $0) },
+            save: { await cache.save(timeline: $0, thread: $1) }
+        ))
+        timeline = store
+        interactions = InteractionStore(threadId: thread.id, started: started, source: .init(
+            load: { try await api.interactions(thread: $0) },
+            resolve: { try await api.resolve($0, with: $1) },
+            answerDecision: { try await api.answerDecision($0, $1, with: $2) },
+            cancel: { try await api.cancel($0) }
+        ))
+        interactions?.refresh()
+        queue = QueueStore(threadId: thread.id, source: .init(
+            load: { try await api.queue(thread: $0) },
+            send: { [weak self] in try await api.sendQueuedNow($0, isStarting: self?.isStarting($0.threadId) ?? false) },
+            delete: { try await api.deleteQueued($0) },
+            report: { [weak self] in self?.actionError = $0 }
+        ))
+        suggestions = SuggestionStore(threadId: thread.id, source: .init(
+            load: { try await api.suggestion(thread: $0) },
+            request: { try await api.requestSuggestion(thread: $0) },
+            dismiss: { try await api.dismiss($1, thread: $0) }
+        ))
+        Task { await store.open() }
+        queue?.refresh()
+        refreshEditing()
+        markRead(thread)
+    }
+
+    /// Тред со страницы плагина: он может быть и в архиве, тогда его нет в списке.
+    /// По нажатию на уведомление нужен свежий: сохранённый список ещё не знает о новом ответе.
+    func thread(_ id: String, isFresh: Bool = false) async -> ThreadSummary? {
+        let known = threads.first { $0.id == id }
+        if let known, !isFresh { return known }
+        do { return try await requireAPI().thread(id) } catch {
+            if let known { return known }
+            actionError = error as? APIError == .http(status: 404, code: "thread_not_found") ? "Этого треда больше нет" : (error as? APIError)?.message
+            return nil
+        }
+    }
+
+    /// Треды, в которых агент ждёт ответа.
+    var waitingThreads: [ThreadSummary] { threads.filter { $0.activity == .waiting && !$0.isHidden }.sorted { $0.updatedAt > $1.updatedAt } }
+
+    func closeThread() {
+        timeline?.close()
+        timeline = nil
+        interactions = nil
+        suggestions = nil
+        openedOutsideList = nil
+        queue = nil
+        canEditMessages = false
+    }
+
+    // MARK: Отправка
+
+    func draft(for key: String) -> String { drafts[key] ?? "" }
+
+    func setDraft(_ text: String, for key: String) {
+        guard text != draft(for: key) else { return }
+        drafts[key] = text.isEmpty ? nil : text
+        guard draftSaving == nil else { return }
+        draftSaving = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.saveDrafts()
+        }
+    }
+
+    private func saveDrafts() {
+        draftSaving?.cancel()
+        draftSaving = nil
+        let drafts = drafts
+        Task { await cache.save(drafts: drafts) }
+    }
+
+    func send(_ text: String, steers: Bool = false) {
+        guard let timeline else { return }
+        outbox.send(text, attachments: draftAttachments.removeValue(forKey: timeline.threadId) ?? [], steers: steers,
+                    to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
+        setDraft("", for: timeline.threadId)
+    }
+
+    /// Новый тред сервер по ключу не узнаёт, поэтому после обрыва сначала ищем, не создался ли он.
+    func createThread(_ text: String) async -> ThreadSummary? {
+        guard let api, !isCreating else { return nil }
+        isCreating = true
+        defer { isCreating = false }
+        let project = await newThreadProject.settled(for: text)
+        do {
+            let attachments = try await uploadDrafts(to: project)
+            var created: ThreadSummary?
+            if let lost = lostCreation, lost.project == project, lost.text == text {
+                for thread in try await api.threads() where !lost.known.contains(thread.id) && thread.projectId == project && thread.createdAt > lost.at.addingTimeInterval(-300) {
+                    if try await api.timeline(thread: thread.id).rows.contains(where: { $0.userText == text }) { created = thread }
+                }
+            } else {
+                lostCreation = (project, text, .now, Set(threads.map(\.id)))
+            }
+            let thread: ThreadSummary = if let created { created } else { try await api.createThread(project: project, text: text, attachments: attachments) }
+            lostCreation = nil
+            newThreadProject.sent()
+            errands.send(text, from: pages.brief(at: .now)?.errands ?? [], day: Ru.key(.now))
+            saveErrands()
+            setDraft("", for: Self.newThreadDraft)
+            AttachmentFiles.remove(draftAttachments.removeValue(forKey: Self.newThreadDraft) ?? [])
+            open(thread)
+            refreshList()
+            return thread
+        } catch {
+            let error = error as? APIError ?? .invalidResponse
+            if !error.isTransient { lostCreation = nil }
+            actionError = "\(error.message). Сообщение осталось в поле"
+            return nil
+        }
+    }
+
+    // MARK: Новый проект
+
+    func newProject() -> NewProject {
+        NewProject(source: .init(
+            machines: { [weak self] in try await self?.requireAPI().machines() ?? [] },
+            folder: { [weak self] in
+                guard let self else { throw APIError.signedOut }
+                return try await requireAPI().folder($1, on: $0)
+            },
+            makeFolder: { [weak self] in try await self?.requireAPI().makeFolder($0) },
+            create: { [weak self] in
+                guard let self else { throw APIError.signedOut }
+                let project = try await requireAPI().createProject($0, at: $1)
+                await add(project)
+                return project
+            },
+            projects: { [weak self] in self?.projects ?? [] }
+        ))
+    }
+
+    /// Созданный проект виден сразу, не дожидаясь списка с сервера.
+    private func add(_ project: Project) async {
+        addedProjects += 1
+        projects = projects.filter { $0.id != project.id } + [project]
+        await cache.save(projects: projects)
+        refreshList()
+    }
+
+    // MARK: Файлы
+
+    /// Фото и файлы готовятся по очереди, поле ввода в это время свободно.
+    func attach(to key: String, _ prepare: [() async throws -> Attachment]) {
+        Task {
+            for step in prepare {
+                do { draftAttachments[key, default: []].append(try await step()) } catch AttachmentFiles.Failure.tooLarge {
+                    actionError = "Файл больше 35 МБ, bb такой не примет"
+                } catch {
+                    actionError = "Не удалось прочитать файл"
+                }
+            }
+        }
+    }
+
+    func detach(_ attachment: Attachment, from key: String) {
+        draftAttachments[key]?.removeAll { $0.id == attachment.id }
+        AttachmentFiles.remove([attachment])
+    }
+
+    private func uploadDrafts(to project: String) async throws -> [Attachment] {
+        for draft in draftAttachments[Self.newThreadDraft] ?? [] where draft.uploaded?["sourceProjectId"]?.string != project {
+            let uploaded = try await upload(draft, project: project)
+            guard let index = draftAttachments[Self.newThreadDraft]?.firstIndex(where: { $0.id == draft.id }) else { continue }
+            draftAttachments[Self.newThreadDraft]?[index].uploaded = uploaded
+        }
+        return draftAttachments[Self.newThreadDraft] ?? []
+    }
+
+    private func upload(_ attachment: Attachment, thread id: String) async throws -> JSONValue {
+        // Список после запуска мог ещё не загрузиться: подождём его, а не потеряем сообщение.
+        guard let thread = threads.first(where: { $0.id == id }) ?? (openedOutsideList?.id == id ? openedOutsideList : nil) else {
+            throw hasLoadedList ? APIError.http(status: 404, code: "thread_not_found") : .network
+        }
+        return try await upload(attachment, project: thread.projectId ?? Self.personalProject)
+    }
+
+    private func upload(_ attachment: Attachment, project: String) async throws -> JSONValue {
+        guard FileManager.default.fileExists(atPath: attachment.file.path) else { throw APIError.http(status: 400, code: "file_missing") }
+        return try await requireAPI().upload(attachment, project: project)
+    }
+
+    /// Копия файла из ленты на телефоне: из неё и миниатюра, и просмотр.
+    func localCopy(of file: RemoteFile) async throws -> URL {
+        if let known = RemoteFiles.known(file) { return known }
+        return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file)
+    }
+
+    /// Файл по ссылке из чата мог измениться, поэтому берём его заново, а сохранённый только без сети.
+    func freshCopy(of file: RemoteFile) async throws -> URL {
+        do { return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file) } catch let error as APIError where error.isTransient {
+            if let known = RemoteFiles.known(file) { return known }
+            throw error
+        }
+    }
+
+    func title(ofThread id: String) -> String? { threads.first { $0.id == id }?.title }
+
+    var chatNames: ChatNames {
+        ChatNames(thread: { [self] in title(ofThread: $0) ?? mentions.threads[$0] },
+                  project: { [self] id in projects.first { $0.id == id }?.name },
+                  task: { [self] key in pages.board?.tasks.first { $0.key == key } },
+                  pull: { [self] in mentions.pulls[$0] })
+    }
+
+    /// Названия, которых нет под рукой, и свежие статусы задач.
+    func loadMentions(_ found: [Mention]) {
+        mentions.load(found.filter { if case .thread(let id, _) = $0 { title(ofThread: id) == nil } else { true } })
+        let keys = found.compactMap { if case .task(let key, _) = $0 { key } else { nil } }
+        guard !keys.isEmpty, pages.board?.knows(anyOf: keys) != false, Date.now.timeIntervalSince(tasksAskedAt) > 120 else { return }
+        tasksAskedAt = .now
+        Task { await pages.loadBoard() }
+    }
+    func task(key: String) async throws -> TaskItem? { try await requireAPI().task(key: key) }
+    var server: URL? { device?.server }
+
+    private func requireAPI() throws -> BBAPI {
+        guard let api else { throw APIError.signedOut }
+        return api
+    }
+
+    private func isDelivered(_ message: OutgoingMessage) async throws -> Bool {
+        let api = try requireAPI()
+        if try await api.queue(thread: message.threadId).contains(where: { $0.text == (message.text.isEmpty ? QueuedMessage.fileOnly : message.text) }) { return true }
+        let window = try await api.timeline(thread: message.threadId)
+        return (window.rows + window.pendingSteers).contains { $0.sourceSeqEnd > message.afterSequence && $0.userText == message.text }
+    }
+
+    // MARK: Очередь
+
+    func refreshQueue(_ thread: String) {
+        guard queue?.threadId == thread else { return }
+        queue?.refresh()
+    }
+
+    func sendNow(_ message: QueuedMessage) { Task { [queue] in await queue?.sendNow(message) } }
+    func deleteQueued(_ message: QueuedMessage) { Task { [queue] in await queue?.delete(message) } }
+
+    /// Пока ход только запускается, вклиниться в него нельзя.
+    private func isStarting(_ id: String) -> Bool {
+        guard let thread = openThread, thread.id == id else { return false }
+        return ["starting", "provisioning"].contains(thread.raw["runtime"]?["displayStatus"]?.string ?? thread.raw["status"]?.string)
+    }
+
+    // MARK: Правка
+
+    private func refreshEditing() {
+        guard let api, let id = timeline?.threadId else { return }
+        Task { [weak self] in
+            guard let thread = try? await api.thread(id), let self, timeline?.threadId == id else { return }
+            canEditMessages = thread.raw["canEditMessages"]?.bool == true
+        }
+    }
+
+    enum EditResult { case saved, failed, gone }
+
+    func save(_ edit: MessageEdit, text: String) async -> EditResult {
+        do {
+            let api = try requireAPI()
+            do { try await api.save(edit, text: text) } catch APIError.http(status: 409, _) where edit.queuedId == nil {
+                // Правка сама останавливает агента, и его последние события могут её сбить. Повтор с тем же operationId безопасен.
+                try await Task.sleep(for: .seconds(1))
+                try await api.save(edit, text: text)
+            }
+            if edit.queuedId == nil, timeline?.threadId == edit.threadId { timeline?.reload() }
+            refreshQueue(edit.threadId)
+            return .saved
+        } catch APIError.http(let status, _) where edit.queuedId != nil && [404, 409].contains(status) {
+            return lost(edit)
+        } catch APIError.http(status: 409, _) {
+            actionError = "Не получилось изменить. Отправьте текст новым сообщением"
+        } catch {
+            actionError = (error as? APIError)?.message
+        }
+        return .failed
+    }
+
+    /// Держит сообщение в очереди, пока его правят. Возвращает false, если оно успело уйти.
+    func hold(_ edit: MessageEdit) async -> Bool {
+        guard let id = edit.queuedId, let api else { return true }
+        while !Task.isCancelled {
+            do { try await api.holdQueued(id, thread: edit.threadId) } catch APIError.http(let status, _) where [404, 409].contains(status) {
+                // Правку как раз сохраняют или закрыли: сообщение могло уйти уже с ней.
+                if Task.isCancelled { break }
+                _ = lost(edit)
+                return false
+            } catch {}
+            try? await Task.sleep(for: .seconds(30))
+        }
+        Task {
+            try? await api.releaseQueued(id, thread: edit.threadId)
+            refreshQueue(edit.threadId)
+        }
+        return true
+    }
+
+    private func lost(_ edit: MessageEdit) -> EditResult {
+        actionError = "Сообщение уже ушло или изменилось. Правка осталась в поле"
+        refreshQueue(edit.threadId)
+        return .gone
+    }
+
+    // MARK: Действия с тредом
+
+    func stop(_ thread: ThreadSummary) { perform(.stop, on: thread, fields: [:]) }
+
+    func setPinned(_ isPinned: Bool, _ thread: ThreadSummary) {
+        perform(isPinned ? .pin : .unpin, on: thread, fields: ["pinnedAt": isPinned ? Self.now : .null])
+    }
+
+    func setUnread(_ thread: ThreadSummary) { perform(.unread, on: thread, fields: ["lastReadAt": .null]) }
+
+    func markRead(_ thread: ThreadSummary) {
+        guard thread.isUnread else { return }
+        // Отметка о прочтении не стоит сообщения об ошибке: список сам вернёт правду.
+        perform(.read, on: thread, fields: ["lastReadAt": thread.raw["latestAttentionAt"] ?? Self.now], isQuiet: true)
+    }
+
+    func archive(_ thread: ThreadSummary) {
+        guard let api else { return }
+        let ids = PendingArchive.family(of: thread.id, in: threads)
+        let removed = threads.filter { ids.contains($0.id) }
+        pendingArchive.begin(ids)
+        withAnimation(.smooth(duration: 0.25)) { threads.removeAll { ids.contains($0.id) } }
+        Task {
+            do {
+                try await api.perform(.archive, thread: thread.id)
+                pendingArchive.confirm(ids)
+            } catch {
+                pendingArchive.forget(ids)
+                // Не вышло — строка возвращается, даже если сети нет и список не перечитать.
+                let shown = Set(threads.map(\.id))
+                withAnimation(.smooth(duration: 0.25)) { threads += removed.filter { !shown.contains($0.id) } }
+                actionError = (error as? APIError)?.message
+            }
+            refreshList()
+        }
+    }
+
+    func unarchive(_ thread: ThreadSummary) async throws {
+        try await requireAPI().perform(.unarchive, thread: thread.id)
+        pendingArchive.forget([thread.id])
+        refreshEditing()
+        refreshList()
+    }
+
+    func archivedThreads() async throws -> [ThreadSummary] { try await requireAPI().threads(archived: true) }
+    func search(_ query: String) async throws -> SearchResults { try await requireAPI().search(query) }
+
+    private static var now: JSONValue { .int(Int(Date.now.timeIntervalSince1970 * 1000)) }
+
+    private func perform(_ action: BBAPI.ThreadAction, on thread: ThreadSummary, fields: [String: JSONValue], isQuiet: Bool = false) {
+        guard let api else { return }
+        if let index = threads.firstIndex(where: { $0.id == thread.id }) { threads[index] = threads[index].with(fields) }
+        Task {
+            do { try await api.perform(action, thread: thread.id) } catch {
+                if !isQuiet { actionError = (error as? APIError)?.message }
+            }
+            refreshList()
+        }
+    }
+
+    /// Вопросы ждущих тредов для дома и «Сегодня».
+    func loadQuestions() async {
+        guard api != nil else { return }
+        await homeQuestions.load(waitingThreads.map(\.id))
+    }
+
+    /// Кладёт готовый текст в поле нового треда: к написанному добавляет с новой строки.
+    func take(_ errand: TodayBrief.Errand, into field: String) -> String {
+        errands.take(errand)
+        saveErrands()
+        return ErrandBook.adding(errand.text, to: field)
+    }
+
+    /// Стёртое поручение больше не взято: похожее на него в поле его не заменяет.
+    func errandsChanged(in field: String) {
+        guard let known = pages.brief(at: .now)?.errands, errands.settle(known, field: field) else { return }
+        saveErrands()
+    }
+
+    private func saveErrands() { UserDefaults.standard.set(errands.stored, forKey: Self.errandsKey) }
+
+    func refreshList() {
+        guard let api else { return }
+        guard listRefresh == nil else {
+            listIsStale = true
+            return
+        }
+        listRefresh = Task { [weak self] in
+            await self?.loadList(api)
+            // События о тредах идут пачками, список достаточно перечитать раз в секунду.
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            listRefresh = nil
+            if listIsStale {
+                listIsStale = false
+                refreshList()
+            }
+        }
+    }
+
+    private func loadList(_ api: BBAPI) async {
+        let added = addedProjects
+        do {
+            async let nextProjects = try? api.projects()
+            async let nextFolders = try? api.folders()
+            let asked = Date.now
+            let archived = pendingArchive.confirmed
+            let loaded = try await api.threads()
+            guard !Task.isCancelled else { return }
+            pendingArchive.forget(archived)
+            let next = loaded.filter { !pendingArchive.hides($0.id) }
+            if next != threads { threads = next }
+            listError = nil
+            hasLoadedList = true
+            listUpdatedAt = .now
+            if let timeline, let thread = next.first(where: { $0.id == timeline.threadId }), isActive, isChatVisible {
+                if isListOutdated, thread.isUnread { enter(thread, isLate: true) }
+                markRead(thread)
+            }
+            isListOutdated = false
+            await push.clear(Set(next.filter { !$0.isUnread }.map(\.id)), deliveredBefore: asked)
+            await cache.save(threads: next)
+            // Список, который запросили до создания проекта, о нём не знает.
+            if let projects = await nextProjects, added == addedProjects, projects != self.projects {
+                self.projects = projects
+                await cache.save(projects: projects)
+            }
+            if let folders = await nextFolders, folders != self.folders {
+                show(folders)
+                await cache.save(folders: folders)
+            }
+        } catch let error as APIError {
+            listError = error
+        } catch {}
+    }
+
+    private func show(_ next: ProjectFolders) {
+        if next.icons != folders?.icons { logos = next.icons.compactMapValues { Self.logo($0) } }
+        folders = next
+    }
+
+    private static func logo(_ icon: String) -> UIImage? { ProjectFolders.picture(icon).flatMap(UIImage.init(data:)) }
+
+    private func loadCachedList() async {
+        let projects = await cache.projects(), folders = await cache.folders(), cached = await cache.threads()
+        let saved = await cache.drafts()
+        drafts.merge(saved) { current, _ in current }
+        if self.projects.isEmpty, let projects { self.projects = projects }
+        if self.folders == nil, let folders { show(folders) }
+        takeUnsentReplies()
+        guard !hasLoadedList, let cached else { return }
+        threads = cached
+        listUpdatedAt = await cache.threadsDate()
+    }
+
+    /// Набранное в уведомлении не ушло: возвращаем его в поле ввода, рядом с тем, что там уже было.
+    func takeUnsentReplies() {
+        guard isActive, !push.unsent.isEmpty else { return }
+        returnedReplies += 1
+        for (thread, text) in push.takeUnsent() { setDraft([draft(for: thread), text].filter { !$0.isEmpty }.joined(separator: "\n"), for: thread) }
+    }
+
+    private func connected() {
+        refreshList()
+        Task { await push.refresh() }
+        outbox.wake()
+        dictation.wake()
+        interactions?.refresh()
+        refreshEditing()
+        if timeline?.window == nil || timeline?.error != nil { timeline?.reload() }
+    }
+
+    private func handle(_ event: RealtimeEvent) {
+        switch event {
+        case .timeline(let id, let payload):
+            guard timeline?.threadId == id else { return }
+            timeline?.receive(payload)
+        case .threadsChanged, .projectsChanged:
+            refreshList()
+            if let timeline { refreshQueue(timeline.threadId) }
+            interactions?.refresh()
+        case .plugin(let id, let channel, let payload):
+            guard id == Suggestion.plugin, channel == Suggestion.changed, let suggestions, payload["threadId"]?.string == suggestions.threadId else { return }
+            Task { await suggestions.refresh() }
+        }
+    }
+}
+
+/// Немного времени в фоне, чтобы начатое успело закончиться.
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    /// Возвращает, чем закончить. `expired` вызывается, если система отнимает время раньше.
+    static func begin(expired: @escaping () -> Void) -> () -> Void {
+        let time = BackgroundTime()
+        time.id = UIApplication.shared.beginBackgroundTask(withName: "Ответ с дома") {
+            expired()
+            time.end()
+        }
+        return { time.end() }
+    }
+
+    private func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}

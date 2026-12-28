@@ -1,0 +1,4 @@
+// Team ID: https://developer.apple.com/account, раздел Membership details.
+BB_TEAM_ID = ABCDE12345
+// Любое своё имя. Виджеты, уведомления и общая группа Keychain получат его же с окончанием.
+BB_BUNDLE_ID = com.example.bb

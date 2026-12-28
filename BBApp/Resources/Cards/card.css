@@ -1,0 +1,1144 @@
+@layer theme, base, components, utilities;
+@layer base {
+/*
+  1. Prevent padding and border from affecting element width. (https://github.com/mozdevs/cssremedy/issues/4)
+  2. Remove default margins and padding
+  3. Reset all borders.
+*/
+
+*,
+::after,
+::before,
+::backdrop,
+::file-selector-button {
+  box-sizing: border-box; /* 1 */
+  margin: 0; /* 2 */
+  padding: 0; /* 2 */
+  border: 0 solid; /* 3 */
+}
+
+/*
+  1. Use a consistent sensible line-height in all browsers.
+  2. Prevent adjustments of font size after orientation changes in iOS.
+  3. Use a more readable tab size.
+  4. Use the user's configured `sans` font-family by default.
+  5. Use the user's configured `sans` font-feature-settings by default.
+  6. Use the user's configured `sans` font-variation-settings by default.
+  7. Disable tap highlights on iOS.
+*/
+
+html,
+:host {
+  line-height: 1.5; /* 1 */
+  -webkit-text-size-adjust: 100%; /* 2 */
+  tab-size: 4; /* 3 */
+  font-family: --theme(
+    --default-font-family,
+    ui-sans-serif,
+    system-ui,
+    sans-serif,
+    'Apple Color Emoji',
+    'Segoe UI Emoji',
+    'Segoe UI Symbol',
+    'Noto Color Emoji'
+  ); /* 4 */
+  font-feature-settings: --theme(--default-font-feature-settings, normal); /* 5 */
+  font-variation-settings: --theme(--default-font-variation-settings, normal); /* 6 */
+  -webkit-tap-highlight-color: transparent; /* 7 */
+}
+
+/*
+  1. Add the correct height in Firefox.
+  2. Correct the inheritance of border color in Firefox. (https://bugzilla.mozilla.org/show_bug.cgi?id=190655)
+  3. Reset the default border style to a 1px solid border.
+*/
+
+hr {
+  height: 0; /* 1 */
+  color: inherit; /* 2 */
+  border-top-width: 1px; /* 3 */
+}
+
+/*
+  Add the correct text decoration in Chrome, Edge, and Safari.
+*/
+
+abbr:where([title]) {
+  -webkit-text-decoration: underline dotted;
+  text-decoration: underline dotted;
+}
+
+/*
+  Remove the default font size and weight for headings.
+*/
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  font-size: inherit;
+  font-weight: inherit;
+}
+
+/*
+  Reset links to optimize for opt-in styling instead of opt-out.
+*/
+
+a {
+  color: inherit;
+  -webkit-text-decoration: inherit;
+  text-decoration: inherit;
+}
+
+/*
+  Add the correct font weight in Edge and Safari.
+*/
+
+b,
+strong {
+  font-weight: bolder;
+}
+
+/*
+  1. Use the user's configured `mono` font-family by default.
+  2. Use the user's configured `mono` font-feature-settings by default.
+  3. Use the user's configured `mono` font-variation-settings by default.
+  4. Correct the odd `em` font sizing in all browsers.
+*/
+
+code,
+kbd,
+samp,
+pre {
+  font-family: --theme(
+    --default-mono-font-family,
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Monaco,
+    Consolas,
+    'Liberation Mono',
+    'Courier New',
+    monospace
+  ); /* 1 */
+  font-feature-settings: --theme(--default-mono-font-feature-settings, normal); /* 2 */
+  font-variation-settings: --theme(--default-mono-font-variation-settings, normal); /* 3 */
+  font-size: 1em; /* 4 */
+}
+
+/*
+  Add the correct font size in all browsers.
+*/
+
+small {
+  font-size: 80%;
+}
+
+/*
+  Prevent `sub` and `sup` elements from affecting the line height in all browsers.
+*/
+
+sub,
+sup {
+  font-size: 75%;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+
+sub {
+  bottom: -0.25em;
+}
+
+sup {
+  top: -0.5em;
+}
+
+/*
+  1. Remove text indentation from table contents in Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=999088, https://bugs.webkit.org/show_bug.cgi?id=201297)
+  2. Correct table border color inheritance in all Chrome and Safari. (https://bugs.chromium.org/p/chromium/issues/detail?id=935729, https://bugs.webkit.org/show_bug.cgi?id=195016)
+  3. Remove gaps between table borders by default.
+*/
+
+table {
+  text-indent: 0; /* 1 */
+  border-color: inherit; /* 2 */
+  border-collapse: collapse; /* 3 */
+}
+
+/*
+  Use the modern Firefox focus style for all focusable elements.
+*/
+
+:-moz-focusring {
+  outline: auto;
+}
+
+/*
+  Add the correct vertical alignment in Chrome and Firefox.
+*/
+
+progress {
+  vertical-align: baseline;
+}
+
+/*
+  Add the correct display in Chrome and Safari.
+*/
+
+summary {
+  display: list-item;
+}
+
+/*
+  Make lists unstyled by default.
+*/
+
+ol,
+ul,
+menu {
+  list-style: none;
+}
+
+/*
+  1. Make replaced elements `display: block` by default. (https://github.com/mozdevs/cssremedy/issues/14)
+  2. Add `vertical-align: middle` to align replaced elements more sensibly by default. (https://github.com/jensimmons/cssremedy/issues/14#issuecomment-634934210)
+      This can trigger a poorly considered lint error in some tools but is included by design.
+*/
+
+img,
+svg,
+video,
+canvas,
+audio,
+iframe,
+embed,
+object {
+  display: block; /* 1 */
+  vertical-align: middle; /* 2 */
+}
+
+/*
+  Constrain images and videos to the parent width and preserve their intrinsic aspect ratio. (https://github.com/mozdevs/cssremedy/issues/14)
+*/
+
+img,
+video {
+  max-width: 100%;
+  height: auto;
+}
+
+/*
+  1. Inherit font styles in all browsers.
+  2. Remove border radius in all browsers.
+  3. Remove background color in all browsers.
+  4. Ensure consistent opacity for disabled states in all browsers.
+*/
+
+button,
+input,
+select,
+optgroup,
+textarea,
+::file-selector-button {
+  font: inherit; /* 1 */
+  font-feature-settings: inherit; /* 1 */
+  font-variation-settings: inherit; /* 1 */
+  letter-spacing: inherit; /* 1 */
+  color: inherit; /* 1 */
+  border-radius: 0; /* 2 */
+  background-color: transparent; /* 3 */
+  opacity: 1; /* 4 */
+}
+
+/*
+  Restore default font weight.
+*/
+
+:where(select:is([multiple], [size])) optgroup {
+  font-weight: bolder;
+}
+
+/*
+  Restore indentation.
+*/
+
+:where(select:is([multiple], [size])) optgroup option {
+  padding-inline-start: 20px;
+}
+
+/*
+  Restore space after button.
+*/
+
+::file-selector-button {
+  margin-inline-end: 4px;
+}
+
+/*
+  Reset the default placeholder opacity in Firefox. (https://github.com/tailwindlabs/tailwindcss/issues/3300)
+*/
+
+::placeholder {
+  opacity: 1;
+}
+
+/*
+  Set the default placeholder color to a semi-transparent version of the current text color in browsers that do not
+  crash when using `color-mix(…)` with `currentcolor`. (https://github.com/tailwindlabs/tailwindcss/issues/17194)
+*/
+
+@supports (not (-webkit-appearance: -apple-pay-button)) /* Not Safari */ or
+  (contain-intrinsic-size: 1px) /* Safari 17+ */ {
+  ::placeholder {
+    color: color-mix(in oklab, currentcolor 50%, transparent);
+  }
+}
+
+/*
+  Prevent resizing textareas horizontally by default.
+*/
+
+textarea {
+  resize: vertical;
+}
+
+/*
+  Remove the inner padding in Chrome and Safari on macOS.
+*/
+
+::-webkit-search-decoration {
+  -webkit-appearance: none;
+}
+
+/*
+  1. Ensure date/time inputs have the same height when empty in iOS Safari.
+  2. Ensure text alignment can be changed on date/time inputs in iOS Safari.
+*/
+
+::-webkit-date-and-time-value {
+  min-height: 1lh; /* 1 */
+  text-align: inherit; /* 2 */
+}
+
+/*
+  Prevent height from changing on date/time inputs in macOS Safari when the input is set to `display: block`.
+*/
+
+::-webkit-datetime-edit {
+  display: inline-flex;
+}
+
+/*
+  Remove excess padding from pseudo-elements in date/time inputs to ensure consistent height across browsers.
+*/
+
+::-webkit-datetime-edit-fields-wrapper {
+  padding: 0;
+}
+
+::-webkit-datetime-edit,
+::-webkit-datetime-edit-year-field,
+::-webkit-datetime-edit-month-field,
+::-webkit-datetime-edit-day-field,
+::-webkit-datetime-edit-hour-field,
+::-webkit-datetime-edit-minute-field,
+::-webkit-datetime-edit-second-field,
+::-webkit-datetime-edit-millisecond-field,
+::-webkit-datetime-edit-meridiem-field {
+  padding-block: 0;
+}
+
+/*
+  Center dropdown marker shown on inputs with paired `<datalist>`s in Chrome. (https://github.com/tailwindlabs/tailwindcss/issues/18499)
+*/
+
+::-webkit-calendar-picker-indicator {
+  line-height: 1;
+}
+
+/*
+  Remove the additional `:invalid` styles in Firefox. (https://github.com/mozilla/gecko-dev/blob/2f9eacd9d3d995c937b4251a5557d95d494c9be1/layout/style/res/forms.css#L728-L737)
+*/
+
+:-moz-ui-invalid {
+  box-shadow: none;
+}
+
+/*
+  Correct the inability to style the border radius in iOS Safari.
+*/
+
+button,
+input:where([type='button'], [type='reset'], [type='submit']),
+::file-selector-button {
+  appearance: button;
+}
+
+/*
+  Correct the cursor style of increment and decrement buttons in Safari.
+*/
+
+::-webkit-inner-spin-button,
+::-webkit-outer-spin-button {
+  height: auto;
+}
+
+/*
+  Make elements with the HTML hidden attribute stay hidden by default.
+*/
+
+[hidden]:where(:not([hidden='until-found'])) {
+  display: none !important;
+}
+
+}
+/* Токены темы взяты из bb (MIT, © 2026 Michael Yong), а фон, текст и шрифт — из самого приложения. */
+:root {
+  --canvas: #ffffff;
+  --ink: #0d0d0d;
+  --background: var(--canvas);
+  --foreground: var(--ink);
+  --card: var(--canvas);
+  --card-foreground: var(--ink);
+  --popover: var(--canvas);
+  --popover-foreground: var(--ink);
+  --primary: oklch(0.27 0 0);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: color-mix(in oklch, var(--ink) 8%, var(--canvas));
+  --secondary-foreground: var(--ink);
+  --accent: color-mix(in oklch, var(--ink) 8%, var(--canvas));
+  --accent-foreground: var(--ink);
+  --muted: color-mix(in oklch, var(--ink) 11%, var(--canvas));
+  --muted-foreground: oklch(0.44 0 0);
+  --subtle-foreground: oklch(0.5 0 0);
+  --timeline-accent: oklch(0.55 0.1 250);
+  --file-accent: var(--timeline-accent);
+  --state-hover: color-mix(in oklab, var(--ink) 5.9%, transparent);
+  --state-active: color-mix(in oklab, var(--ink) 11.8%, transparent);
+  --destructive: oklch(0.45 0.19 25.8625);
+  --destructive-foreground: oklch(1 0 0);
+  --destructive-text: oklch(0.45 0.19 25.8625);
+  --attention: oklch(0.74 0.15 80);
+  --attention-foreground: var(--ink);
+  --warning: oklch(0.7 0.16 50);
+  --warning-text: oklch(0.55 0.14 50);
+  --success: oklch(0.7 0.15 155);
+  --success-foreground: oklch(0.53 0.14 155);
+  --diff-added: oklch(0.4 0.13 163);
+  --pr-merged: oklch(0.53 0.2 295);
+  --diff-removed: oklch(0.4 0.17 28);
+  --border: color-mix(in oklch, var(--ink) 14%, var(--canvas));
+  --border-hairline: color-mix(in oklch, var(--ink) 14.7%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 9.5%, var(--canvas));
+  --border-seam-vertical: var(--border-seam);
+  --input: color-mix(in oklch, var(--ink) 29.5%, var(--canvas));
+  --ring: var(--primary);
+  --surface-recessed: color-mix(in oklab, var(--ink) 6%, transparent);
+  --surface-recessed-solid: color-mix(in oklab, var(--ink) 6%, var(--canvas));
+  --surface-recessed-soft-solid: color-mix( in oklch, var(--ink) 4.2%, var(--canvas) );
+  --surface-raised: color-mix(in oklab, var(--ink) 2.5%, transparent);
+  --surface-raised-solid: color-mix(in oklab, var(--ink) 2.5%, var(--canvas));
+  --surface-scrim: color-mix(in oklab, var(--canvas) 92%, transparent);
+  --surface-destructive: color-mix( in oklab, var(--destructive) 6%, transparent );
+  --surface-destructive-border: color-mix( in oklab, var(--destructive) 25%, transparent );
+  --surface-attention: color-mix(in oklab, var(--attention) 14%, transparent);
+  --surface-selected: color-mix(in oklab, var(--primary) 16%, transparent);
+  --surface-selected-border: color-mix( in oklab, var(--primary) 35%, transparent );
+  --radius: 0.5rem;
+  --shadow-x: 0px;
+  --shadow-y: 2px;
+  --shadow-blur: 0px;
+  --shadow-spread: 0px;
+  --shadow-opacity: 0.15;
+  --shadow-color: hsl(0 0% 20% / 0.1);
+  --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 20% / 0.07);
+  --shadow-xs: 0px 2px 0px 0px hsl(0 0% 20% / 0.07);
+  --shadow-sm: 0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 1px 2px -1px hsl(0 0% 20% / 0.15);
+  --shadow: 0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 1px 2px -1px hsl(0 0% 20% / 0.15);
+  --shadow-md: 0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 2px 4px -1px hsl(0 0% 20% / 0.15);
+  --shadow-lift: 0px -4px 12px -4px hsl(0 0% 20% / 0.07);
+  --shadow-lg: 0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 4px 6px -1px hsl(0 0% 20% / 0.15);
+  --shadow-xl: 0px 2px 0px 0px hsl(0 0% 20% / 0.15), 0px 8px 10px -1px hsl(0 0% 20% / 0.15);
+  --shadow-2xl: 0px 2px 0px 0px hsl(0 0% 20% / 0.38);
+  --spacing: 0.25rem;
+  --diffs-light-bg: var(--background);
+  --diffs-light: var(--foreground);
+  --diffs-light-addition-color: var(--diff-added);
+  --diffs-light-deletion-color: var(--diff-removed);
+  --font-sans: -apple-system, system-ui, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+  --font-serif: ui-serif, Georgia, serif;
+  --color-timeline-accent: var(--timeline-accent);
+  /* Размеры bb для узкого экрана с касаниями. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 0.9375rem;
+  --text-xs: 0.875rem;
+  --text-xs--line-height: 1.25rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.375rem;
+  --text-base: 1rem;
+  --text-base--line-height: 1.5rem;
+}
+
+.dark {
+  color-scheme: dark;
+  --canvas: #1c1c1e;
+  --ink: #f4f4f5;
+  --background: var(--canvas);
+  --foreground: var(--ink);
+  --card: var(--canvas);
+  --card-foreground: var(--ink);
+  --popover: var(--canvas);
+  --popover-foreground: var(--ink);
+  --primary: oklch(0.82 0 0);
+  --primary-foreground: oklch(0.2178 0 0);
+  --secondary: color-mix(in oklch, var(--ink) 13%, var(--canvas));
+  --secondary-foreground: var(--ink);
+  --accent: color-mix(in oklch, var(--ink) 13%, var(--canvas));
+  --accent-foreground: var(--ink);
+  --muted: color-mix(in oklch, var(--ink) 16%, var(--canvas));
+  --muted-foreground: oklch(0.78 0 0);
+  --subtle-foreground: oklch(0.68 0 0);
+  --timeline-accent: oklch(0.72 0.09 250);
+  --file-accent: var(--timeline-accent);
+  --state-hover: color-mix(in oklab, var(--ink) 13.8%, transparent);
+  --state-active: color-mix(in oklab, var(--ink) 22.5%, transparent);
+  --destructive: oklch(0.56 0.19 22.1703);
+  --destructive-foreground: oklch(1 0 0);
+  --destructive-text: oklch(0.65 0.16 22);
+  --attention: oklch(0.8 0.15 80);
+  --attention-foreground: var(--canvas);
+  --warning: oklch(0.75 0.16 50);
+  --warning-text: oklch(0.75 0.16 50);
+  --success: oklch(0.74 0.15 155);
+  --success-foreground: var(--success);
+  --diff-added: oklch(0.77 0.17 163);
+  --diff-removed: oklch(0.72 0.19 22);
+  --pr-merged: oklch(0.68 0.18 295);
+  --border: color-mix(in oklch, var(--ink) 19.4%, var(--canvas));
+  --border-hairline: color-mix(in oklch, var(--ink) 21%, var(--canvas));
+  --border-seam: color-mix(in oklch, var(--ink) 11%, var(--canvas));
+  --border-seam-vertical: var(--border-seam);
+  --input: color-mix(in oklch, var(--ink) 32.6%, var(--canvas));
+  --ring: var(--primary);
+  --surface-recessed: color-mix(in oklab, var(--ink) 6%, transparent);
+  --surface-recessed-solid: color-mix(in oklab, var(--ink) 6%, var(--canvas));
+  --surface-recessed-soft-solid: color-mix( in oklch, var(--ink) 4.2%, var(--canvas) );
+  --surface-raised: color-mix(in oklab, var(--ink) 2.5%, transparent);
+  --surface-raised-solid: color-mix(in oklab, var(--ink) 2.5%, var(--canvas));
+  --surface-scrim: color-mix(in oklab, var(--canvas) 92%, transparent);
+  --surface-destructive: color-mix( in oklab, var(--destructive) 8%, transparent );
+  --surface-destructive-border: color-mix( in oklab, var(--destructive) 30%, transparent );
+  --surface-attention: color-mix(in oklab, var(--attention) 12%, transparent);
+  --surface-selected: color-mix(in oklab, var(--primary) 12%, transparent);
+  --surface-selected-border: color-mix( in oklab, var(--primary) 35%, transparent );
+  --radius: 0.5rem;
+  --shadow-x: 0px;
+  --shadow-y: 2px;
+  --shadow-blur: 0px;
+  --shadow-spread: 0px;
+  --shadow-opacity: 0.4;
+  --shadow-color: hsl(0 0% 0% / 0.4);
+  --shadow-2xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.2);
+  --shadow-xs: 0px 2px 0px 0px hsl(0 0% 0% / 0.2);
+  --shadow-sm: 0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 1px 2px -1px hsl(0 0% 0% / 0.4);
+  --shadow: 0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 1px 2px -1px hsl(0 0% 0% / 0.4);
+  --shadow-md: 0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 2px 4px -1px hsl(0 0% 0% / 0.5);
+  --shadow-lift: 0px -4px 12px -4px hsl(0 0% 0% / 0.26);
+  --shadow-lg: 0px 2px 0px 0px hsl(0 0% 0% / 0.3), 0px 4px 6px -1px hsl(0 0% 0% / 0.5);
+  --shadow-xl: 0px 2px 0px 0px hsl(0 0% 0% / 0.35), 0px 8px 10px -1px hsl(0 0% 0% / 0.55);
+  --shadow-2xl: 0px 2px 0px 0px hsl(0 0% 0% / 0.6);
+}
+
+html {
+  background: transparent;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background: transparent;
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  -webkit-tap-highlight-color: transparent;
+  overflow-wrap: anywhere;
+}
+
+/* Отступы между блоками держит само приложение. */
+#root {
+  display: flow-root;
+}
+
+#root [data-genui-fence] > * {
+  margin-block: 0;
+}
+
+.bb-prose > * + * {
+  margin-top: 0.6em;
+}
+
+.bb-prose :is(h1, h2, h3, h4) {
+  font-weight: 600;
+}
+
+.bb-prose :is(ul, ol) {
+  padding-left: 1.3em;
+}
+
+.bb-prose ul {
+  list-style: disc;
+}
+
+.bb-prose ol {
+  list-style: decimal;
+}
+
+.bb-prose a {
+  color: var(--timeline-accent);
+}
+
+.bb-prose blockquote {
+  padding-left: 0.8em;
+  border-left: 2px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.bb-prose :not(pre) > code {
+  padding: 0.1em 0.3em;
+  border-radius: 0.3em;
+  background: var(--surface-recessed);
+  font-size: 0.92em;
+}
+
+.bb-prose table {
+  display: block;
+  overflow-x: auto;
+}
+
+.bb-prose :is(th, td) {
+  padding: 0.35em 0.9em 0.35em 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+.bb-code {
+  overflow-x: auto;
+  padding: 0.7em 0.85em;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  white-space: pre;
+}
+
+.bb-code > div {
+  width: max-content;
+  min-width: 100%;
+}
+
+.bb-code [data-line="+"] {
+  background: color-mix(in oklab, var(--diff-added) 14%, transparent);
+}
+
+.bb-code [data-line="-"] {
+  background: color-mix(in oklab, var(--diff-removed) 14%, transparent);
+}
+
+.bb-code [data-line="@"] {
+  color: var(--muted-foreground);
+}
+
+.bb-note {
+  color: var(--muted-foreground);
+}
+
+.bb-diagram > svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin-inline: auto;
+}
+
+/* Копирование и исходник карточки для телефона лишние: ответ копирует само приложение. */
+div:has(> button[title^="Copy this UI as markdown"]),
+div:has(> button[aria-expanded][aria-controls] > [data-icon="Code"]) {
+  display: none;
+}
+
+/* Вид карточек: белая карточка в тонкой рамке, серые плитки, чёрные капсулы, синие графики.
+   Правила стоят вне слоёв, поэтому сильнее классов плагина. Плагин без своих атрибутов,
+   так что узнаём его части по роли, а где роли нет — по характерному классу. */
+:root {
+  --tile: #f1f1f1;
+  --hairline: #e4e4e6;
+  --primary: #181818;
+  --primary-foreground: #ffffff;
+  --muted: #ececec;
+  --muted-foreground: #6b6b70;
+  --subtle-foreground: #8e8e93;
+  --border: var(--hairline);
+  --input: #dcdcdf;
+  --surface-recessed: var(--tile);
+  --surface-recessed-solid: var(--tile);
+  --timeline-accent: #3b7ff5;
+  --success: #2e7d32;
+  --success-foreground: #2e7d32;
+  --knob-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.16);
+  --code-back: #f8f8f8;
+  --ink-string: #b9382f;
+  --ink-number: #2563c9;
+  --ink-keyword: #8a3fc7;
+}
+
+.dark {
+  --tile: #2a2a2d;
+  --hairline: #3a3a3d;
+  --primary: #f4f4f5;
+  --primary-foreground: #1c1c1e;
+  --muted: #3a3a3d;
+  --muted-foreground: #ababb2;
+  --subtle-foreground: #8b8b93;
+  --input: #48484c;
+  --timeline-accent: #6aa1ff;
+  --destructive: #ff7a73;
+  --destructive-foreground: #1c1c1e;
+  --success: #7cc98a;
+  --success-foreground: #7cc98a;
+  --knob-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.45);
+  --code-back: #232326;
+  --ink-string: #ff9d94;
+  --ink-number: #82b4ff;
+  --ink-keyword: #cfa2ff;
+}
+
+/* Карточка и плитки внутри неё */
+#root section.rounded-xl.border {
+  padding: 16px;
+  border-radius: 22px;
+}
+
+#root section.rounded-xl.border > div > h3 {
+  font-size: 1.0625rem;
+  line-height: 1.375rem;
+  letter-spacing: -0.02em;
+}
+
+#root section.bg-surface-recessed {
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+}
+
+/* Показатель: серая плитка, число крупно */
+#root div:has(> span.text-xl.tabular-nums) {
+  height: 100%;
+  padding: 11px 12px 12px;
+  border-radius: 12px;
+  background: var(--tile);
+}
+
+#root section.bg-surface-recessed div:has(> span.text-xl.tabular-nums) {
+  padding: 0;
+  background: none;
+}
+
+#root .grid:has(> div span.text-xl.tabular-nums):not(:has(section)) {
+  gap: 8px;
+}
+
+/* Плитки одного ряда одной высоты, сколько бы обёрток ни было внутри. */
+#root .grid:not(:has(section)) div:has(span.text-xl.tabular-nums) {
+  display: flex;
+  flex-direction: column;
+}
+
+#root .grid:not(:has(section)) div:has(span.text-xl.tabular-nums) > div {
+  flex: 1;
+}
+
+#root span.text-xl.tabular-nums {
+  font-size: 1.3125rem;
+  line-height: 1.75rem;
+}
+
+/* Кнопки: капсулы, главная чёрная */
+#root button.h-8.px-3 {
+  height: auto;
+  min-height: 36px;
+  padding: 7px 16px;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+}
+
+/* Что ответ попадёт в поле ввода, видно и так. */
+#root button.h-8.px-3 > [data-icon="Sent"]:last-child {
+  display: none;
+}
+
+#root button.h-8.px-3.bg-foreground {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+#root button[aria-pressed="true"].h-8.px-3 {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--primary-foreground);
+  box-shadow: none;
+}
+
+/* Поля ввода */
+#root :is(input[type="text"], input[type="date"], select).h-8 {
+  height: 40px;
+  padding-inline: 16px;
+  border-color: var(--input);
+  border-radius: 999px;
+  box-shadow: none;
+  /* Меньше 16px iPhone приближает страницу при касании поля. */
+  font-size: max(1rem, 16px);
+}
+
+#root select.h-8 {
+  padding-right: 38px;
+}
+
+#root select + [data-icon] {
+  right: 15px;
+}
+
+#root input[type="date"].h-8 {
+  max-width: none;
+}
+
+#root textarea {
+  min-height: 84px;
+  padding: 10px 14px;
+  border-color: var(--input);
+  border-radius: 14px;
+  box-shadow: none;
+  font-size: max(1rem, 16px);
+  line-height: 1.4;
+}
+
+#root ::placeholder {
+  color: var(--subtle-foreground);
+}
+
+/* Списки с выбором: круглые отметки, строка под палец */
+#root :is([role="radio"], [role="checkbox"]):is(.px-1\.5) {
+  align-items: flex-start;
+  gap: 12px;
+  padding-block: 6px;
+  font-size: 1.0625rem;
+  line-height: 1.4rem;
+}
+
+#root :is([role="radio"], [role="checkbox"]).px-1\.5 > span[aria-hidden]:first-child {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  border-radius: 999px;
+}
+
+#root :is([role="radio"], [role="checkbox"]) > span[aria-hidden].border:not(.bg-primary):not(.absolute),
+#root button[role="switch"] > span.border {
+  border-color: var(--input);
+}
+
+#root [role="radio"].px-1\.5 > span[aria-hidden] > span {
+  width: 8px;
+  height: 8px;
+}
+
+/* Сегменты: без подложки, выбранный — серая капсула */
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  gap: 4px;
+  padding: 0;
+  background: none;
+}
+
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 > button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  box-shadow: none;
+  font-size: 0.9375rem;
+  line-height: 1.2;
+}
+
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5 > button[aria-checked="true"] {
+  background: var(--muted);
+}
+
+/* Ползунок */
+#root input[type="range"] {
+  height: 6px;
+  margin-block: 11px;
+}
+
+#root input[type="range"]::-webkit-slider-thumb {
+  width: 36px;
+  height: 24px;
+  border: 0;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: var(--knob-shadow);
+}
+
+#root input[type="range"]::-webkit-slider-thumb:active {
+  transform: scale(1.06);
+}
+
+/* Счётчик */
+#root .inline-flex.h-8.select-none.items-stretch {
+  height: 40px;
+  border-color: var(--input);
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+#root .inline-flex.h-8.select-none.items-stretch > button {
+  width: 44px;
+}
+
+#root button[role="switch"] {
+  gap: 10px;
+  font-size: 1.0625rem;
+}
+
+#root button[role="switch"] > span:first-child {
+  width: 46px;
+  height: 28px;
+  border-color: transparent;
+}
+
+#root button[role="switch"] > span:first-child > span {
+  width: 24px;
+  height: 24px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.2);
+  transform: translateX(1px);
+  translate: none;
+}
+
+#root button[role="switch"][aria-checked="true"] > span:first-child > span {
+  transform: translateX(19px);
+}
+
+.dark #root button[role="switch"][aria-checked="true"] > span:first-child > span {
+  background: #1c1c1e;
+}
+
+/* Полосы */
+#root [role="progressbar"] {
+  height: 8px;
+}
+
+#root [role="progressbar"] > [class*="timeline-accent"] {
+  background: var(--primary);
+}
+
+/* Варианты плитками и картинки */
+#root :is([role="radio"], [role="checkbox"]).rounded-lg.border {
+  border-radius: 14px;
+}
+
+#root :is([role="radio"], [role="checkbox"]).rounded-lg.border span.shrink-0.border {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+}
+
+#root img.rounded-lg,
+#root :is(button, span, div, figure).rounded-lg:has(> img),
+#root [data-genui-fence] .rounded-md:has(> img) {
+  border-radius: 14px;
+}
+
+/* Таблица: только горизонтальные линии */
+#root th {
+  color: var(--foreground);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+#root td {
+  border-color: var(--hairline);
+}
+
+#root td:first-child {
+  font-weight: 400;
+}
+
+/* Вкладки: капсулы, как сегменты */
+#root [role="tablist"] {
+  gap: 4px;
+  border: 0;
+}
+
+#root [role="tab"] {
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+}
+
+#root [role="tab"]::after {
+  display: none;
+}
+
+#root [role="tab"][aria-selected="true"] {
+  background: var(--muted);
+}
+
+/* Код */
+#root .rounded-lg.border:has(> .h-8.bg-surface-recessed) {
+  border-radius: 20px;
+  background: var(--code-back);
+}
+
+#root .rounded-lg.border > .h-8.bg-surface-recessed {
+  height: 40px;
+  padding-inline: 16px 8px;
+  border: 0;
+  background: none;
+  font-size: 0.8125rem;
+}
+
+#root .rounded-lg.border > .h-8.bg-surface-recessed .font-mono {
+  font-family: var(--font-sans);
+}
+
+#root .rounded-lg.border:has(> .h-8.bg-surface-recessed) .bb-code {
+  padding: 2px 16px 14px;
+}
+
+.bb-prose > pre {
+  border: 1px solid var(--hairline);
+  border-radius: 20px;
+  background: var(--code-back);
+}
+
+[data-ink="comment"] {
+  color: var(--muted-foreground);
+}
+
+[data-ink="string"] {
+  color: var(--ink-string);
+}
+
+[data-ink="number"] {
+  color: var(--ink-number);
+}
+
+[data-ink="keyword"] {
+  color: var(--ink-keyword);
+}
+
+.bb-prose :not(pre) > code {
+  padding: 0.12em 0.32em;
+  border-radius: 4px;
+  background: var(--muted);
+}
+
+/* Ссылки: цветом текста, с точечным подчёркиванием */
+.bb-prose a,
+#root a.underline {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--subtle-foreground);
+  text-underline-offset: 0.22em;
+}
+
+.bb-prose blockquote {
+  padding-left: 12px;
+  border-left: 4px solid var(--hairline);
+  border-radius: 2px;
+}
+
+/* Следующий вопрос: стрелка и точечное подчёркивание вместо строк с линиями */
+#root li:has(> button.group\/follow) {
+  border: 0;
+}
+
+#root button.group\/follow {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: 10px;
+  color: var(--foreground);
+}
+
+#root button.group\/follow > span {
+  flex: 0 1 auto;
+  text-decoration: underline dotted;
+  text-decoration-thickness: 1.5px;
+  text-decoration-color: var(--subtle-foreground);
+  text-underline-offset: 0.22em;
+}
+
+/* Метки */
+#root span.rounded-full.text-\[11px\].font-medium {
+  padding: 3px 9px;
+  font-size: 0.8125rem;
+}
+
+/* План, решение, изменения: у них своя рамка с шапкой */
+#root section.overflow-hidden.rounded-lg.border {
+  border-radius: 22px;
+}
+
+#root section.overflow-hidden.rounded-lg.border > :first-child {
+  padding: 14px 12px 8px;
+  border-bottom: 0;
+  background: none;
+}
+
+#root section.overflow-hidden.rounded-lg.border > :first-child :is(h3, .font-medium) {
+  font-weight: 600;
+}
+
+/* Карты и картинки */
+#root .overflow-hidden.rounded-lg.border.bg-surface-recessed {
+  border-radius: 16px;
+}
+
+#root .size-4.rounded-\[4px\].border {
+  border-radius: 999px;
+}
+
+#root [role="tablist"] {
+  background: none;
+}
+
+#root .uppercase {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* Пока ничего не выбрано, капсулу видно по рамке: иначе варианты похожи на обычный текст. */
+#root [role="radiogroup"].bg-surface-recessed.p-0\.5:not(:has([aria-checked="true"])) > button {
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--input);
+}
+
+/* «In your message»: ответ и так виден в поле ввода. */
+#root [data-genui-question] > p[role="status"].text-xs {
+  display: none;
+}
+
+/* На весь экран страница занимает и поля у чёлки: содержимое от них отступает само. */
+dialog.fixed.inset-0.size-full {
+  padding-top: max(16px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}

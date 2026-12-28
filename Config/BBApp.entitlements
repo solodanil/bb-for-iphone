@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Первой стоит своя группа: в ней лежит вход прошлых версий, туда же пишутся записи без группы. -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(BB_BUNDLE_ID)</string>
+		<string>$(AppIdentifierPrefix)$(BB_BUNDLE_ID).shared</string>
+	</array>
+	<!-- Иконка проекта вместо иконки приложения в уведомлениях. -->
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
+	<key>aps-environment</key>
+	<string>development</string>
+</dict>
+</plist>
