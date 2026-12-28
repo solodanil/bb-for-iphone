@@ -44,7 +44,7 @@ final class ProjectChoice {
     @ObservationIgnored private let pause: Duration
     @ObservationIgnored private let patience: Duration
 
-    init(source: Source, pause: Duration = .milliseconds(300), patience: Duration = .seconds(4)) {
+    init(source: Source, pause: Duration = .milliseconds(300), patience: Duration = .seconds(2)) {
         self.source = source
         self.pause = pause
         self.patience = patience
