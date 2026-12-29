@@ -239,6 +239,36 @@ struct SessionTests {
         #expect(asked.map(\.body) == [["operationId": "op", "expectedRequestSequence": 7, "input": new], ["expectedUpdatedAt": 5, "input": new], ["mode": "auto"]])
     }
 
+    @Test func sendingToArchivedThreadRestoresIt() async throws {
+        nonisolated(unsafe) var asked: [(path: String, key: String?)] = []
+        nonisolated(unsafe) var isArchived = true
+        StubProtocol.handler = { request in
+            let path = request.url!.path
+            asked.append((path, request.value(forHTTPHeaderField: "Idempotency-Key")))
+            if path.hasSuffix("/unarchive") { isArchived = false }
+            else if isArchived { return (409, "application/json", #"{"code":"thread_not_writable","message":"Thread is archived","details":{"reason":"archived","archivedAt":5,"threadStatus":"idle"}}"#) }
+            return (200, "application/json", #"{"ok":true,"delivery":"sent","messageSequence":7}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        #expect(try await api.send(OutgoingMessage(id: "key", threadId: "t", text: "Давай", afterSequence: 0)) == .sent(sequence: 7))
+        #expect(asked.map(\.path) == ["/api/v1/threads/t/send", "/api/v1/threads/t/unarchive", "/api/v1/threads/t/send"])
+        #expect(asked.first?.key == "key" && asked.last?.key == "key")
+    }
+
+    /// Останавливающийся тред архивным не считается: возвращать нечего, отказ видит человек.
+    @Test func otherRefusalsDoNotTouchTheArchive() async throws {
+        nonisolated(unsafe) var asked: [String] = []
+        StubProtocol.handler = { request in
+            asked.append(request.url!.path)
+            return (409, "application/json", #"{"code":"thread_not_writable","details":{"reason":"stopping"}}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        await #expect(throws: APIError.http(status: 409, code: "stopping")) { try await api.send(OutgoingMessage(threadId: "t", text: "Давай", afterSequence: 0)) }
+        #expect(asked == ["/api/v1/threads/t/send"])
+    }
+
     @Test func apiReportsOfflineComputer() async {
         StubProtocol.handler = { _ in (503, "text/html", "<html>") }
         let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
