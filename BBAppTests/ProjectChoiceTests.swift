@@ -33,6 +33,15 @@ struct ProjectPickerTreeTests {
         #expect(tree.path(to: "p2") == ["folder:in", "folder:f"] && tree.path(to: "p3") == ["more"] && tree.art(of: "p2") == .glyph("plane", color: "blue"))
     }
 
+    @Test func groupsShowEverythingAtOnce() {
+        func ids(_ query: String = "") -> [[String]] { tree.groups(query: query).map { [$0.title ?? ""] + $0.rows.compactMap(\.project) } }
+        #expect(ids() == [["Личное", "p1", "p2"], ["Без папки", "new"], ["Ещё", "p3"]], "вложенные папки раскрыты, пустых и «Без проекта» нет")
+        #expect(ids("елк") == [["Личное", "p2"]] && ids("скр") == [["Ещё", "p3"]] && ids("щщ").isEmpty)
+        #expect(tree.groups().first?.rows.last?.art == .glyph("plane", color: "blue"))
+        let flat = ProjectPickerTree(projects: projects, folders: nil).groups()
+        #expect(flat.count == 1 && flat[0].title == nil && flat[0].rows.map(\.project) == ["p1", "p2", "p3", "new"])
+    }
+
     @Test func recentGoesByLastThread() {
         func thread(_ id: String, _ project: String, _ at: Int) -> ThreadSummary {
             ThreadSummary(["id": .string(id), "title": "т", "projectId": .string(project), "status": "idle", "latestAttentionAt": .int(at)])!

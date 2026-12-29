@@ -129,24 +129,24 @@ struct HomeRowsTests {
     }
 
     @Test func recentProjectsKeepOrderAndSelectionIsVisible() {
-        let projects = ["p1", "p2", "p3", "p4", "p5"].map { Project(id: $0, name: $0) }
+        let projects = (1...14).map { Project(id: "p\($0)", name: "p\($0)") }
         let tree = ProjectPickerTree(projects: projects, folders: nil)
         let threads = projects.enumerated().map { thread("t\($0)", $1.id, $0 * 1000) }
-        let shelf = ProjectShelf(projects: tree.recent(threads).compactMap(\.project))
-        #expect(shelf.projects == ["p5", "p4", "p3", "p2"])
+        let shelf = ProjectShelf(projects: tree.recent(threads, limit: ProjectShelf.size).compactMap(\.project))
+        #expect(shelf.projects == (3...14).reversed().map { "p\($0)" })
+        #expect(tree.recent(threads).map(\.project) == ["p14", "p13", "p12", "p11"], "на старом экране недавних по-прежнему четыре")
         #expect(shelf.shown(selected: nil) == shelf.projects && shelf.shown(selected: "p3") == shelf.projects)
-        #expect(shelf.shown(selected: "p1") == ["p5", "p4", "p3", "p1"], "«Все» остаётся пятым")
-        #expect(ProjectShelf(projects: ["p5"]).shown(selected: "p1") == ["p5", "p1"])
+        #expect(shelf.shown(selected: "p1") == ["p1"] + shelf.projects, "проекта нет в ряду, поэтому он встаёт первым")
     }
 
     @Test func shelfShowsStates() {
         let threads = [thread("a", "p1", waiting: true), thread("b", "p1", status: "active"), thread("c", "p2", status: "active"), thread("d", "p9", waiting: true)]
-        let shelf = ProjectShelf(projects: ["p1", "p2", "p3", "p4", "p9"])
-        #expect(shelf.projects == ["p1", "p2", "p3", "p4"])
+        let shelf = ProjectShelf(projects: ["p1", "p2", "p3", "p4"])
         #expect(ProjectShelf.mark(of: "p1", in: threads) == .waiting && ProjectShelf.mark(of: "p1", in: threads, answered: ["a"]) == .working)
         #expect(ProjectShelf.mark(of: "p2", in: threads) == .working && ProjectShelf.mark(of: "p3", in: threads) == nil)
         #expect(shelf.rest(in: threads) == .waiting && shelf.rest(in: threads, answered: ["d"]) == nil)
         #expect(ProjectShelf(projects: ["p1", "p9"]).rest(in: threads) == nil)
+        #expect(shelf.rest(in: [thread("e", ProjectChoice.personal, waiting: true)]) == nil, "на экране «Проекты» такого треда нет")
     }
 }
 

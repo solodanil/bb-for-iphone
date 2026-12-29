@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Экран без открытого треда: проекты, день и те, кто ждёт ответа. Он же становится новым тредом, когда начинают писать.
+/// Экран без открытого треда: день, те, кто ждёт ответа, и проекты над полем. Он же становится новым тредом, когда начинают писать.
 struct HomeView: View {
-    /// Что под рядом проектов.
+    /// Что над рядом проектов.
     private enum Mode: Hashable { case day, errands, project(String) }
 
     /// Когда перечитать день: дом снова на виду или наступило завтра.
@@ -20,7 +20,7 @@ struct HomeView: View {
     @State private var showsAll = false
     @State private var expanded: String?
     @State private var isPicking = false
-    /// После списка проектов вернёмся к сообщению.
+    /// После экрана проектов вернёмся к сообщению.
     @State private var isChoosing = false
     /// Клавиатура ещё только поднимается.
     @State private var isStarting = false
@@ -41,13 +41,6 @@ struct HomeView: View {
             }
             .padding(.horizontal, 16)
             .padding(.top, 4)
-            ProjectShelfView(shelf: shelf, selected: project, answered: settled, pick: pick, showAll: {
-                forgetProject()
-                isChoosing = isWriting
-                isPicking = true
-            })
-            .padding(.horizontal, 16)
-            .padding(.top, 18)
             TimelineView(.everyMinute) { context in
                 ScrollView {
                     content(context.date)
@@ -72,9 +65,21 @@ struct HomeView: View {
             if isEmpty { model.newThreadProject.reset() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(key: AppModel.newThreadDraft, placeholder: isWriting ? "Что делаем?" : "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating,
-                     place: .project(model.newThreadProject.selected), send: send)
-                .fade(.bottom)
+            VStack(spacing: 8) {
+                ProjectStrip(shelf: shelf, selected: project, showsMarks: isIdle, answered: settled, pick: pick, showAll: showProjects)
+                Composer(key: AppModel.newThreadDraft, placeholder: isWriting ? "Что делаем?" : "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating,
+                         place: .project(model.newThreadProject.selected), send: send)
+            }
+            // Обычное затухание рассчитано на одно поле: под рядом проектов просвечивали бы строки.
+            .background {
+                VStack(spacing: 0) {
+                    LinearGradient(colors: [BBColor.background.opacity(0), BBColor.background], startPoint: .top, endPoint: .bottom).frame(height: 24)
+                    BBColor.background
+                }
+                .padding(.top, -20)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+            }
         }
         .background(BBColor.background)
         .onAppear {
@@ -93,10 +98,14 @@ struct HomeView: View {
         .onChange(of: isDictating) { if isDictating { model.newThreadProject.prepare() } }
         // Список ещё ехал, когда дом открыли: заполняем ряд, как только стало чем.
         .onChange(of: [model.threads.count, model.projects.count]) { if shelf.projects.isEmpty { arrange() } }
-        .sheet(isPresented: $isPicking, onDismiss: {
-            if isChoosing { write() }
-            isChoosing = false
-        }) { ProjectPickerSheet { isChoosing = true } }
+        .navigationDestination(isPresented: $isPicking) {
+            ProjectsView { isChoosing = true }
+                // Клавиатуру поднимаем, когда экран уже уехал: во время перехода поле остаётся под ней.
+                .onDisappear {
+                    if isChoosing { write() }
+                    isChoosing = false
+                }
+        }
         .modifier(FreshQuestions())
         .task(id: project) { if project != nil { await model.pages.loadBoard() } }
     }
@@ -107,7 +116,7 @@ struct HomeView: View {
     private var isDictating: Bool { model.dictation.states[AppModel.newThreadDraft] != nil }
     private var hasFiles: Bool { model.hasFiles(in: AppModel.newThreadDraft) }
 
-    /// Диктовка и список проектов прячут клавиатуру, но сообщение всё ещё пишется.
+    /// Диктовка и экран проектов прячут клавиатуру, но сообщение всё ещё пишется.
     private var isWriting: Bool { isFocused || isStarting || isChoosing || isDictating || model.isCreating || hasFiles }
     private var isEmpty: Bool { !hasFiles && !isDictating && !model.isCreating && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     private var isIdle: Bool { !isWriting && isEmpty }
@@ -206,7 +215,7 @@ struct HomeView: View {
                 } mark: { Circle().stroke(BBColor.tertiary, lineWidth: 1.8).padding(1.9).frame(width: 20, height: 20) }
             }
         }
-        .padding(.top, 14)
+        .padding(.top, 18)
     }
 
     private func question(_ thread: ThreadSummary, padding: CGFloat) -> some View {
@@ -226,7 +235,7 @@ struct HomeView: View {
     /// Порядок проектов меняется, только когда дом открывают заново.
     private func arrange() {
         if model.draft(for: AppModel.newThreadDraft).isEmpty { forgetProject() }
-        shelf = ProjectShelf(projects: ProjectPickerTree(projects: model.projects, folders: model.folders).recent(model.threads).compactMap(\.project))
+        shelf = ProjectShelf(projects: ProjectPickerTree(projects: model.projects, folders: model.folders).recent(model.threads, limit: ProjectShelf.size).compactMap(\.project))
     }
 
     /// Дом показывает, что проект не выбран, значит, и новому делу он не достаётся.
@@ -238,6 +247,13 @@ struct HomeView: View {
     private func pick(_ id: String) {
         if id == project { model.newThreadProject.drop() } else { model.newThreadProject.pick(id) }
         write()
+    }
+
+    private func showProjects() {
+        forgetProject()
+        isChoosing = isWriting
+        isFocused = false
+        isPicking = true
     }
 
     private func take(_ errand: TodayBrief.Errand) {

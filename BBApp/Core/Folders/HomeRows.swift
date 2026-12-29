@@ -1,20 +1,21 @@
 import Foundation
 
-/// Ряд проектов сверху: четыре недавних и «Все».
+/// Ряд проектов над полем ввода: недавние и «Все» в конце.
 nonisolated struct ProjectShelf: Hashable, Sendable {
     enum Mark: Hashable, Sendable { case waiting, working }
 
-    static let size = ProjectPickerTree.recentLimit
+    /// Среди двенадцати недавних нужный проект есть почти всегда, а ряд ещё быстро пролистать до конца.
+    static let size = 12
 
     /// Порядок запоминают, когда дом открывают: иначе иконка уезжала бы из-под пальца.
     let projects: [String]
 
     init(projects: [String]) { self.projects = Array(projects.prefix(Self.size)) }
 
-    /// Выбранный проект всегда на виду: если его нет в ряду, он на время встаёт на последнее место.
+    /// Выбранный проект всегда на виду: если его нет в ряду, он на время встаёт первым.
     func shown(selected: String?) -> [String] {
         guard let selected, !projects.contains(selected) else { return projects }
-        return projects.prefix(Self.size - 1) + [selected]
+        return [selected] + projects
     }
 
     static func mark(of project: String, in threads: [ThreadSummary], answered: Set<String> = []) -> Mark? {
@@ -23,13 +24,13 @@ nonisolated struct ProjectShelf: Hashable, Sendable {
         return live.contains { $0.activity == .working || $0.activity == .waiting } ? .working : nil
     }
 
-    /// На «Все» видно только то, что ждёт человека, а в ряд не попало.
+    /// На «Все» видно только то, что ждёт человека, а в ряд не попало. Треды без проекта там не найти, их показывает сам дом.
     func rest(in threads: [ThreadSummary], answered: Set<String> = []) -> Mark? {
-        threads.contains { $0.activity == .waiting && !$0.isHidden && !answered.contains($0.id) && !projects.contains($0.projectId ?? "") } ? .waiting : nil
+        threads.contains { $0.activity == .waiting && !$0.isHidden && !answered.contains($0.id) && $0.projectId.map { $0 != ProjectChoice.personal && !projects.contains($0) } == true } ? .waiting : nil
     }
 }
 
-/// Строки дома под рядом проектов и фразой.
+/// Строки дома под фразой.
 nonisolated struct HomeRows: Hashable, Sendable {
     static let waitingLimit = 3
     static let meetingLimit = 2
