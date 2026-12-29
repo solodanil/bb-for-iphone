@@ -388,7 +388,7 @@ struct ChatView: View {
     /// Подсказка уместна, только когда ход за человеком и он ещё ничего не начал писать.
     private var canSuggest: Bool {
         text.isEmpty && editing == nil && !isWorking && question == nil && model.queue?.messages.isEmpty != false && model.outbox.messages(in: store.threadId).isEmpty
-            && model.draftAttachments[store.threadId]?.isEmpty != false
+            && !model.hasFiles(in: store.threadId)
     }
 
     private func takeSuggestion() -> Bool {
@@ -445,8 +445,8 @@ struct ChatView: View {
             }
             composer(proxy)
         }
-        // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ.
-        .overlay(alignment: .top) {
+        // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ. Меню прикрепления её накрывает.
+        .background(alignment: .top) {
             if showsDown {
                 GlassIconButton(title: "Вниз", icon: "ui-arrow-down") {
                     goDownSmoothly(proxy)

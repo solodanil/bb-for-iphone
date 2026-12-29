@@ -13,7 +13,7 @@ final class SuggestionUITests: GatewayTestCase {
         app.buttons["Подключить"].tap()
         XCTAssertTrue(app.buttons["Треды"].firstMatch.waitForExistence(timeout: 30))
 
-        try await open("Влог о путешествии")
+        try await open("Влог о походе в горы")
         XCTAssertTrue(hint.waitForExistence(timeout: 20), "подсказка пришла сигналом")
         try await Task.sleep(for: .seconds(1))
         shot("s1-suggestion")

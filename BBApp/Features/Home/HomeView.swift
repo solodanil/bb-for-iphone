@@ -104,7 +104,7 @@ struct HomeView: View {
 
     private var isVisible: Bool { !isCovered && scenePhase != .background }
     private var isDictating: Bool { model.dictation.states[AppModel.newThreadDraft] != nil }
-    private var hasFiles: Bool { model.draftAttachments[AppModel.newThreadDraft]?.isEmpty == false }
+    private var hasFiles: Bool { model.hasFiles(in: AppModel.newThreadDraft) }
 
     /// Диктовка и список проектов прячут клавиатуру, но сообщение всё ещё пишется.
     private var isWriting: Bool { isFocused || isStarting || isChoosing || isDictating || model.isCreating || hasFiles }

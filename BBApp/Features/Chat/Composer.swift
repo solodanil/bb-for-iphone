@@ -30,6 +30,15 @@ struct Composer: View {
 
     @State private var picker: Picker?
     @State private var photos: [PhotosPickerItem] = []
+    @State private var stage = AttachmentStage()
+    @State private var tilesPosition = ScrollPosition(edge: .leading)
+    /// Сетка фото прячет клавиатуру, потом её надо вернуть.
+    @State private var returnsFocus = false
+    /// Палец ушёл с «плюса»: если отпустить его мимо снимков, ряд закроется.
+    @State private var hasLeftPlus = false
+    /// Буфер спрашиваем при открытии меню, а не на каждую букву.
+    @State private var canPaste = false
+    @Environment(\.isCovered) private var isCovered
     @State private var width: CGFloat = 0
     /// Поле уже раскрыто под текст.
     @State private var wasExpanded = false
@@ -57,22 +66,26 @@ struct Composer: View {
 
     private var field: some View {
         VStack(spacing: 0) {
-            ForEach(queue) { message in
-                queued(message)
-                BBColor.line.frame(height: 1).padding(.horizontal, 14)
+            Group {
+                ForEach(queue) { message in
+                    queued(message)
+                    BBColor.line.frame(height: 1).padding(.horizontal, 14)
+                }
+                if let editing {
+                    banner(editing)
+                    BBColor.line.frame(height: 1).padding(.horizontal, 14)
+                }
+                if !files.isEmpty { tiles }
             }
-            if let editing {
-                banner(editing)
-                BBColor.line.frame(height: 1).padding(.horizontal, 14)
-            }
-            if !attachments.isEmpty { tiles }
+            .modifier(Receding(isOn: isChoosing))
             // Поле и кнопки остаются на одном месте в дереве: иначе при раскрытии пропала бы клавиатура, а кнопки мигали бы.
             ZStack(alignment: .bottom) {
-                input
+                input.modifier(Receding(isOn: isChoosing))
                 HStack(spacing: 0) {
                     plus.frame(width: ComposerFit.leading)
                     Spacer(minLength: 0)
                     actions.animation(nil, value: canSend).padding(.trailing, isExpanded ? 12 : hasCircle ? 9 : 14)
+                        .modifier(Receding(isOn: isChoosing))
                 }
                 .frame(height: 52)
                 // Микрофон проявляется на своём месте, а не догоняет растущую рамку.
@@ -86,8 +99,34 @@ struct Composer: View {
         .onTapGesture { isFocused.wrappedValue = true }
         .bbGlass(in: .rect(cornerRadius: radius, style: .continuous), isInteractive: false)
         .animation(Self.growth, value: form)
+        // Поверх обрезанного поля: меню и снимки выходят за его края.
+        .overlayPreferenceValue(TileAnchors.self, alignment: .bottomLeading) { anchors in
+            AttachmentStageView(stage: stage, anchors: anchors, actions: menu, limit: max(0, Self.maxPhotos - files.count), attach: take) {
+                stage.close()
+                picker = .photos
+            }
+        }
+        .onAppear(perform: PhotoLibrary.shared.prepare)
+        .onChange(of: text) { stage.close() }
+        .onChange(of: isCovered) { stage.close() }
+        .onChange(of: allowsFiles) { if !allowsFiles { stage.close() } }
+        .onChange(of: stage.step) { old, _ in
+            if old == .photos, returnsFocus {
+                returnsFocus = false
+                guard picker == nil else { return }
+                // Клавиатура поднимает поле вместе со сценой, и снимки в полёте подбросило бы. Сначала пусть сядут.
+                let wait = stage.inFlight.isEmpty ? 0 : 340
+                Task {
+                    try? await Task.sleep(for: .milliseconds(wait))
+                    isFocused.wrappedValue = true
+                }
+            }
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: stage.isOpen) { _, isOpen in isOpen }
+        .sensoryFeedback(.selection, trigger: stage.aimed) { _, aimed in aimed != nil }
+        .sensoryFeedback(.impact(weight: .light), trigger: stage.inFlight.count) { $1 > $0 }
         .onChange(of: needsExpansion, initial: true) { wasExpanded = needsExpansion }
-        .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: 10, matching: .images)
+        .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: Self.maxPhotos, matching: .images)
         .onChange(of: photos) { _, items in
             guard !items.isEmpty else { return }
             photos = []
@@ -108,12 +147,24 @@ struct Composer: View {
         }
     }
 
+    private static let maxPhotos = 10
+
+    private struct DraftFile: Identifiable {
+        let id: String
+        let attachment: Attachment?
+        var preview: UIImage?
+    }
+
     private var attachments: [Attachment] { model.draftAttachments[key] ?? [] }
+    private var pending: [PendingPhoto] { model.pendingPhotos[key] ?? [] }
+    private var files: [DraftFile] { attachments.map { DraftFile(id: $0.id, attachment: $0) } + pending.map { DraftFile(id: $0.id, attachment: nil, preview: $0.preview) } }
     private var ghost: String? { text.isEmpty ? suggestion : nil }
     private var needsExpansion: Bool { ComposerFit.needsExpansion(ghost ?? text, width: width, wasExpanded: ghost == nil && wasExpanded) }
-    private var isExpanded: Bool { !attachments.isEmpty || needsExpansion }
+    private var isExpanded: Bool { !files.isEmpty || needsExpansion }
     private var radius: CGFloat { isExpanded ? 28 : 26 }
-    private var canSend: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty }
+    /// Без последнего снимка сообщение не уходит: ждём, пока его файл будет готов.
+    private var canSend: Bool { pending.isEmpty && hasContent }
+    private var hasContent: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
     /// Волна доходит до конца строки, и только потом подсказка становится текстом.
     private func insertSuggestion() {
@@ -124,7 +175,7 @@ struct Composer: View {
         }
     }
 
-    private var form: Form { Form(text: text, isExpanded: isExpanded, ghost: ghost, rows: queue.map(\.id) + attachments.map(\.id), editing: editing) }
+    private var form: Form { Form(text: text, isExpanded: isExpanded, ghost: ghost, rows: queue.map(\.id) + files.map(\.id), editing: editing) }
 
     /// Всё, от чего зависит высота поля. Меняется вместе с ней в одном проходе, поэтому рамка, текст и кнопки едут одним движением.
     private struct Form: Equatable {
@@ -185,27 +236,106 @@ struct Composer: View {
 
     // MARK: Вложения
 
+    /// Нажать — меню, удержать — четыре последних снимка: палец тянется к нужному и отпускает.
     private var plus: some View {
-        Menu {
-            if UIImagePickerController.isSourceTypeAvailable(.camera) { Button { picker = .camera } label: { Label("Камера", image: "glyph-camera") } }
-            Button { picker = .photos } label: { Label("Галерея", image: "glyph-image") }
-            Button { picker = .files } label: { Label("Файлы", image: "glyph-file") }
-            if UIPasteboard.general.hasImages { Button(action: paste) { Label("Вставить картинку", image: "ui-copy") } }
-        } label: {
-            Icon("ui-plus").foregroundStyle(allowsFiles ? BBColor.text : BBColor.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity).contentShape(.rect)
+        Icon("ui-plus")
+            .rotationEffect(.degrees(isChoosing ? 45 : 0))
+            .animation(.spring(duration: 0.34, bounce: 0.2), value: isChoosing)
+            .foregroundStyle(allowsFiles ? BBColor.text : BBColor.tertiary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(.rect)
+            .onTapGesture { if allowsFiles, !stage.isOpen { openMenu() } }
+            .gesture(PlusHold(isEnabled: allowsFiles, began: openRecents, moved: aim, ended: release))
+            .accessibilityElement()
+            .accessibilityLabel(isChoosing ? "Закрыть" : "Прикрепить")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { if stage.isOpen { stage.close() } else if allowsFiles { openMenu() } }
+            .accessibilityAction(named: "Последние фото") { if allowsFiles { openRecents() } }
+            .disabled(!allowsFiles)
+    }
+
+    private var isChoosing: Bool { stage.step == .recents }
+
+    private var menu: [AttachmentMenu.Item] {
+        var items = [AttachmentMenu.Item(title: "Фото", icon: "glyph-image", action: openPhotos)]
+        if UIImagePickerController.isSourceTypeAvailable(.camera) { items.append(.init(title: "Камера", icon: "glyph-camera") { choose(.camera) }) }
+        items.append(.init(title: "Файлы", icon: "glyph-file") { choose(.files) })
+        if canPaste {
+            items.append(.init(title: "Вставить картинку", icon: "ui-copy") {
+                stage.close()
+                paste()
+            })
         }
-        .menuOrder(.fixed)
-        .disabled(!allowsFiles)
-        .accessibilityLabel("Прикрепить")
+        return items
+    }
+
+    private func openMenu() {
+        canPaste = UIPasteboard.general.hasImages
+        stage.show(.menu)
+    }
+
+    private func choose(_ kind: Picker) {
+        stage.close()
+        picker = kind
+    }
+
+    /// Без доступа к снимкам остаётся системная галерея.
+    private func openPhotos() {
+        Task {
+            guard await PhotoLibrary.shared.open() else { return choose(.photos) }
+            returnsFocus = isFocused.wrappedValue
+            isFocused.wrappedValue = false
+            stage.show(.photos, with: returnsFocus ? AttachmentStage.keyboard : nil)
+        }
+    }
+
+    private func openRecents() {
+        hasLeftPlus = false
+        let library = PhotoLibrary.shared
+        if PhotoLibrary.isUndecided {
+            Task { if await library.open(), !library.recent.isEmpty { stage.fan(library.recent) } }
+        } else if library.recent.isEmpty || files.count >= Self.maxPhotos {
+            openMenu()
+        } else {
+            stage.fan(library.recent)
+        }
+    }
+
+    private func aim(_ point: CGPoint) {
+        guard isChoosing else { return }
+        if !CGRect(x: 0, y: 0, width: ComposerFit.leading, height: StageLayout.bar).insetBy(dx: -8, dy: -8).contains(point) { hasLeftPlus = true }
+        let row = stage.fliers.filter { if case .row = $0.spot { !$0.isFading } else { false } }
+        // Низ кнопки совпадает с низом сцены.
+        let index = StageLayout(width: width).aimed(at: CGPoint(x: point.x, y: point.y + StageLayout.height - StageLayout.bar), count: row.count)
+        let id = index.map { row[$0].id }
+        if stage.aimed != id { stage.aimed = id }
+    }
+
+    private func release(isCancelled: Bool) {
+        guard isChoosing else { return }
+        if !isCancelled, let flier = stage.fliers.first(where: { $0.id == stage.aimed }) { return take([flier]) }
+        // Отпустили на «плюсе»: ряд остаётся, снимок можно выбрать касанием.
+        if isCancelled || hasLeftPlus { stage.close() }
+    }
+
+    private func take(_ fliers: [AttachmentStage.Flier]) {
+        for flier in fliers where !stage.fliers.contains(where: { $0.id == flier.id }) { stage.fliers.append(flier) }
+        model.attach(fliers.map { flier in PendingPhoto(id: flier.id, preview: flier.image) { try await PhotoLibrary.data(flier.asset) } }, to: key)
+        stage.land(Set(fliers.map(\.id)))
     }
 
     private var tiles: some View {
-        ScrollView(.horizontal) {
+        let inFlight = stage.inFlight
+        return ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                ForEach(attachments) { attachment in
-                    LocalAttachmentTile(attachment: attachment)
+                ForEach(files) { file in
+                    LocalAttachmentTile(attachment: file.attachment, preview: file.preview)
+                        .anchorPreference(key: TileAnchors.self, value: .bounds) { [file.id: $0] }
+                        // Снимок ещё летит сюда поверх поля.
+                        .opacity(inFlight.contains(file.id) ? 0 : 1)
+                        .animation(nil, value: inFlight)
                         .overlay(alignment: .topTrailing) {
-                            Button { model.detach(attachment, from: key) } label: {
+                            Button { remove(file) } label: {
                                 Icon("ui-plus", size: 14).rotationEffect(.degrees(45))
                                     .foregroundStyle(BBColor.background)
                                     .frame(width: 22, height: 22)
@@ -214,14 +344,22 @@ struct Composer: View {
                                     .contentShape(.rect)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Убрать \(attachment.name)")
+                            .opacity(inFlight.contains(file.id) ? 0 : 1)
+                            .animation(.easeOut(duration: 0.15), value: inFlight)
+                            .accessibilityLabel("Убрать \(file.attachment?.name ?? "фото")")
                         }
                 }
             }
             .padding(.horizontal, 12)
         }
         .scrollIndicators(.hidden)
+        .scrollPosition($tilesPosition)
+        .onChange(of: files.count) { old, new in if new > old { withAnimation(Self.growth) { tilesPosition.scrollTo(edge: .trailing) } } }
         .padding(.top, 12)
+    }
+
+    private func remove(_ file: DraftFile) {
+        if let attachment = file.attachment { model.detach(attachment, from: key) } else { model.dropPending(file.id, from: key) }
     }
 
     private func shows(_ kind: Picker) -> Binding<Bool> {
@@ -238,7 +376,7 @@ struct Composer: View {
     // MARK: Кнопки
 
     private var showsMic: Bool { isExpanded || !canSend }
-    private var hasCircle: Bool { canSend || isWorking || isSending }
+    private var hasCircle: Bool { hasContent || isWorking || isSending }
 
     private var actions: some View {
         HStack(spacing: 10) {
@@ -259,6 +397,8 @@ struct Composer: View {
                 } else {
                     circle("ui-up", title: isWorking ? "Отправить в очередь" : "Отправить", action: send)
                 }
+            } else if hasContent {
+                circle("ui-up", title: "Фото готовится", action: {}).opacity(0.35).disabled(true)
             } else if isWorking {
                 circle("ui-stop", title: "Остановить", action: stop)
             }
@@ -343,7 +483,19 @@ struct Composer: View {
     private func takeDictation() {
         guard let result = model.dictation.take(key) else { return }
         text = [text.trimmingCharacters(in: .whitespacesAndNewlines), result.text].filter { !$0.isEmpty }.joined(separator: " ")
-        if result.sends { send() } else { isFocused.wrappedValue = true }
+        if result.sends, pending.isEmpty { send() } else { isFocused.wrappedValue = true }
+    }
+}
+
+/// Пока над полем выбирают снимок, само поле размыто. Касания ему не запрещаем: TextField в ответ прячет клавиатуру.
+private struct Receding: ViewModifier {
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .blur(radius: isOn ? 9 : 0)
+            .opacity(isOn ? 0.35 : 1)
+            .animation(.smooth(duration: 0.25), value: isOn)
     }
 }
 

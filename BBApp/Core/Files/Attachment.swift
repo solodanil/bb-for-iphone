@@ -43,9 +43,9 @@ nonisolated enum AttachmentFiles {
     static let root = URL.applicationSupportDirectory.appending(path: "Attachments", directoryHint: .isDirectory)
 
     /// Фото: уменьшаем и переводим в JPEG. HEIC сервер не принимает.
-    @concurrent static func addImage(_ data: Data, name: String = "Фото") async throws -> Attachment {
+    @concurrent static func addImage(_ data: Data, name: String = "Фото", id: String = UUID().uuidString) async throws -> Attachment {
         guard let jpeg = jpeg(from: data) else { throw Failure.unreadable }
-        return try store(jpeg, name: (name as NSString).deletingPathExtension + ".jpg", mimeType: "image/jpeg")
+        return try store(jpeg, name: (name as NSString).deletingPathExtension + ".jpg", mimeType: "image/jpeg", id: id)
     }
 
     /// Файл из «Файлов»: картинки проходят тот же путь, что фото, остальное уходит как есть.
@@ -92,9 +92,9 @@ nonisolated enum AttachmentFiles {
         ] as CFDictionary)
     }
 
-    private static func store(_ data: Data, name: String, mimeType: String) throws -> Attachment {
+    private static func store(_ data: Data, name: String, mimeType: String, id: String = UUID().uuidString) throws -> Attachment {
         guard data.count <= maxBytes else { throw Failure.tooLarge }
-        let attachment = Attachment(name: name, mimeType: mimeType, size: data.count)
+        let attachment = Attachment(id: id, name: name, mimeType: mimeType, size: data.count)
         try prepare(root)
         try data.write(to: attachment.file, options: [.atomic, .completeFileProtection])
         return attachment

@@ -73,15 +73,14 @@ final class QuestionsUITests: GatewayTestCase {
         field.typeText(" и посмотри на снимок: в списке тредов статусы прыгают")
         shot("56-dictated")
         app.buttons["Прикрепить"].tap()
-        let gallery = app.buttons["Галерея"]
-        XCTAssertTrue(gallery.waitForExistence(timeout: 10))
-        // Касание во время раскрытия меню система пропускает.
-        try await Task.sleep(for: .seconds(2))
-        gallery.tap()
-        let photo = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Photo' OR label BEGINSWITH 'Фото'")).firstMatch
-        XCTAssertTrue(photo.waitForExistence(timeout: 30), "галерея открылась")
+        app.buttons["Фото"].firstMatch.tap()
+        let access = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Full Access"].firstMatch
+        if access.waitForExistence(timeout: 5) { access.tap() }
+        let photo = app.buttons["library-photo"].firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 30), "сетка открылась")
+        try await Task.sleep(for: .seconds(1))
         photo.tap()
-        for name in ["Add", "Добавить", "Done", "Готово"] where app.buttons[name].exists { app.buttons[name].tap(); break }
+        app.buttons["Добавить 1"].tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Убрать'")).firstMatch.waitForExistence(timeout: 30), "фото прикрепилось")
         try await Task.sleep(for: .seconds(1))
         shot("57-attachment")

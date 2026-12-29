@@ -30,18 +30,25 @@ struct FileTile: View {
 
 /// Вложение, которое ещё лежит на телефоне.
 struct LocalAttachmentTile: View {
-    let attachment: Attachment
-    @State private var image: CGImage?
+    /// Пусто, пока файл готовится: виден только `preview`.
+    let attachment: Attachment?
+    var preview: UIImage?
+    @State private var image: UIImage?
 
     var body: some View {
-        if attachment.isImage {
+        if attachment?.isImage != false {
             BBColor.bubble
-                .overlay { if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() } }
+                .overlay { if let image = image ?? preview { Image(uiImage: image).resizable().scaledToFill() } }
                 .frame(width: 84, height: 84)
                 .clipShape(.rect(cornerRadius: 16, style: .continuous))
-                .task(id: attachment.id) { image = await RemoteFiles.thumbnail(attachment.file, maxSide: 300) }
+                // Миниатюра с телефона остаётся, пока из файла не прочитана своя.
+                .onAppear { image = image ?? preview }
+                .task(id: attachment?.id) {
+                    guard let attachment, let ready = await RemoteFiles.thumbnail(attachment.file, maxSide: 300) else { return }
+                    image = UIImage(cgImage: ready)
+                }
                 .accessibilityLabel("Фото")
-        } else {
+        } else if let attachment {
             FileTile(name: attachment.name, size: attachment.size)
         }
     }

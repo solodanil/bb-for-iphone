@@ -70,7 +70,7 @@ struct OldHomeView: View {
 
     /// Диктовка и список проектов прячут клавиатуру, но сообщение всё ещё пишется.
     private var isWriting: Bool {
-        isFocused || isPicking || isDictating || model.isCreating || model.draftAttachments[AppModel.newThreadDraft]?.isEmpty == false
+        isFocused || isPicking || isDictating || model.isCreating || model.hasFiles(in: AppModel.newThreadDraft)
     }
 
     private var waiting: [ThreadSummary] { model.waitingThreads }

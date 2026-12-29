@@ -499,6 +499,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Нужна, чтобы отсканировать код подключения и отправить агенту снимок.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Нужен, чтобы надиктовать сообщение агенту.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Нужны, чтобы прикрепить снимок к сообщению, не открывая галерею.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -539,6 +540,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
 				INFOPLIST_KEY_NSCameraUsageDescription = "Нужна, чтобы отсканировать код подключения и отправить агенту снимок.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Нужен, чтобы надиктовать сообщение агенту.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Нужны, чтобы прикрепить снимок к сообщению, не открывая галерею.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
