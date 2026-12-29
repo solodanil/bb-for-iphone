@@ -71,6 +71,36 @@ final class PushUITests: PushTestCase {
     }
 }
 
+/// Плохая связь: тред из уведомления открывается сразу, не дожидаясь сервера. Свой шлюз на порту 43012, перед прогоном приложение нужно удалить.
+final class SlowPushUITests: PushTestCase {
+    override var port: Int { 43012 }
+
+    @MainActor func testChatDoesNotWaitForServer() async throws {
+        try await mock("slow-0")
+        try await signIn()
+        app.buttons["Треды"].firstMatch.tap()
+        let row = text("Влог о путешествии")
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        XCTAssertTrue(text("Конец влога").waitForExistence(timeout: 15))
+        // Другой тред на экране, а лента влога уже сохранена.
+        app.buttons["Треды"].firstMatch.tap()
+        text("Идеи для рилсов").tap()
+        try await Task.sleep(for: .seconds(3))
+
+        XCUIDevice.shared.press(.home)
+        try await Task.sleep(for: .seconds(1))
+        try await mock("slow-8000")
+        try await push("turn-finished", "thr_vlog")
+        let banner = notification("Влог о путешествии")
+        XCTAssertTrue(banner.waitForExistence(timeout: 15), "баннер")
+        banner.tap()
+        XCTAssertTrue(text("Конец влога").waitForExistence(timeout: 5), "сохранённая лента видна до ответа сервера")
+        shot("p9-slow")
+        try await mock("slow-0")
+    }
+}
+
 /// Общее для проверок уведомлений: вход с разрешением, пуш в симулятор и поиск баннера.
 class PushTestCase: GatewayTestCase {
     let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")

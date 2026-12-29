@@ -405,6 +405,15 @@ final class BBAPI {
         try await window(id, ["segmentLimit": String(TimelineTarget.segmentLimit)])
     }
 
+    /// Окно ленты весит сотни килобайт, а изменения после известного тега обычно в сто раз меньше.
+    func timeline(thread id: String, after tag: String?) async throws -> TimelineAnswer {
+        guard let tag else { return .whole(try await timeline(thread: id)) }
+        let json = try await get("threads/\(id)/timeline", ["segmentLimit": String(TimelineTarget.segmentLimit), "deferContent": "true", "afterTag": tag])
+        if TimelineWindow.isDelta(json) { return .delta(json) }
+        guard let window = await Self.parseWindow(json) else { throw APIError.invalidResponse }
+        return .whole(window)
+    }
+
     func olderTimeline(thread id: String, before cursor: TimelineCursor) async throws -> TimelineWindow {
         try await window(id, ["beforeAnchorSeq": String(cursor.anchorSeq), "beforeAnchorId": cursor.anchorId])
     }

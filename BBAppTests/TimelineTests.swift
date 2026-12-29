@@ -103,6 +103,9 @@ struct TimelineStoreTests {
         var failure: APIError?
         /// Порции истории, ближняя первой.
         var older: [TimelineWindow] = []
+        /// Ответ на запрос с тегом. Без него сервер отдаёт окно целиком.
+        var delta: JSONValue?
+        var asked: [String?] = []
         var gate: CheckedContinuation<Void, Never>?
         var holdsRequests = false
 
@@ -110,9 +113,10 @@ struct TimelineStoreTests {
 
         func store() -> TimelineStore {
             TimelineStore(threadId: "thr", source: .init(
-                latest: { [unowned self] _ in
+                latest: { [unowned self] _, tag in
                     requests += 1
-                    let answer = latest
+                    asked.append(tag)
+                    let answer: TimelineAnswer = if let delta, tag != nil { .delta(delta) } else { .whole(latest) }
                     if holdsRequests { await withCheckedContinuation { gate = $0 } }
                     if let failure { throw failure }
                     return answer
@@ -194,6 +198,56 @@ struct TimelineStoreTests {
         store.reload()
         try await until { store.isFresh }
         #expect(text(store) == "новое")
+    }
+
+    @Test func asksOnlyForChanges() async throws {
+        let server = FakeServer(window("b", seq: 2, text: "целиком"))
+        server.cached = window("a", seq: 1, text: "раз")
+        server.delta = append(" два", after: "a", tag: "b", seq: 2)
+        let store = server.store()
+        await store.open()
+        try await until { store.isFresh }
+        #expect(text(store) == "раз два")
+        #expect(server.asked == ["a"])
+        #expect(server.watched.last == "b")
+
+        // Ничего не изменилось: лента снова свежая, хотя окно прежнее.
+        store.markStale()
+        server.delta = ["maxSeq": 2, "tag": "b", "delta": ["afterTag": "b", "upsertRows": [], "fields": [:]]]
+        store.reload()
+        try await until { store.isFresh }
+        #expect(text(store) == "раз два")
+        #expect(server.asked == ["a", "b"])
+    }
+
+    @Test func unfitChangesAskForWholeWindow() async throws {
+        let server = FakeServer(window("b", seq: 2, text: "целиком"))
+        server.cached = window("a", seq: 1, text: "раз")
+        server.delta = append(" два", after: "z", tag: "b", seq: 2)
+        let store = server.store()
+        await store.open()
+        try await until { store.isFresh }
+        #expect(text(store) == "целиком")
+        #expect(server.asked == ["a", nil])
+    }
+
+    /// Запрос завис, пока приложение спало: после возвращения новый его не ждёт.
+    @Test func hungRequestDoesNotBlockNext() async throws {
+        let server = FakeServer(window("a", seq: 1, text: "раз"))
+        server.holdsRequests = true
+        let store = server.store()
+        await store.open()
+        try await until { server.gate != nil }
+        let hung = server.gate
+        store.markStale()
+        server.holdsRequests = false
+        store.reload()
+        try await until { store.isFresh }
+        #expect(server.requests == 2)
+        server.latest = window("b", seq: 2, text: "раз два")
+        hung?.resume()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(text(store) == "раз")
     }
 
     @Test func missedDeltaReloads() async throws {
