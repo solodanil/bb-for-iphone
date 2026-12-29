@@ -13,7 +13,7 @@ final class PushUITests: PushTestCase {
         XCUIDevice.shared.press(.home)
         try await Task.sleep(for: .seconds(1))
         try await push("turn-finished", "thr_vlog")
-        let banner = notification("Влог о путешествии")
+        let banner = notification("Влог о походе в горы")
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "баннер")
         shot("p2-banner")
         banner.tap()
@@ -22,7 +22,7 @@ final class PushUITests: PushTestCase {
 
         // Тред уже на экране: баннер не нужен.
         try await push("turn-finished", "thr_vlog")
-        XCTAssertFalse(notification("Влог о путешествии").waitForExistence(timeout: 4), "без баннера об открытом треде")
+        XCTAssertFalse(notification("Влог о походе в горы").waitForExistence(timeout: 4), "без баннера об открытом треде")
 
         // Прочитали на другом устройстве: после захода в приложение уведомление исчезло, непрочитанное осталось.
         XCUIDevice.shared.press(.home)
@@ -79,20 +79,22 @@ final class SlowPushUITests: PushTestCase {
         try await mock("slow-0")
         try await signIn()
         app.buttons["Треды"].firstMatch.tap()
-        let row = text("Влог о путешествии")
+        let row = text("Влог о походе в горы")
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         row.tap()
         XCTAssertTrue(text("Конец влога").waitForExistence(timeout: 15))
         // Другой тред на экране, а лента влога уже сохранена.
         app.buttons["Треды"].firstMatch.tap()
-        text("Идеи для рилсов").tap()
+        let other = text("Координатор")
+        XCTAssertTrue(other.waitForExistence(timeout: 15))
+        other.tap()
         try await Task.sleep(for: .seconds(3))
 
         XCUIDevice.shared.press(.home)
         try await Task.sleep(for: .seconds(1))
         try await mock("slow-8000")
         try await push("turn-finished", "thr_vlog")
-        let banner = notification("Влог о путешествии")
+        let banner = notification("Влог о походе в горы")
         XCTAssertTrue(banner.waitForExistence(timeout: 15), "баннер")
         banner.tap()
         XCTAssertTrue(text("Конец влога").waitForExistence(timeout: 5), "сохранённая лента видна до ответа сервера")

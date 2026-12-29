@@ -22,7 +22,7 @@ final class OpeningUITests: GatewayTestCase {
 
         // Есть длинный непрочитанный ответ: его начало.
         try await list()
-        try await open("Влог о путешествии")
+        try await open("Влог о походе в горы")
         shot("a2-unread-start")
         XCTAssertTrue(isOnScreen("Начало влога"), "видно начало непрочитанного")
         XCTAssertFalse(isOnScreen("Конец влога"))
@@ -30,7 +30,7 @@ final class OpeningUITests: GatewayTestCase {
 
         // Второй раз он уже прочитан: низ.
         try await list()
-        try await open("Влог о путешествии")
+        try await open("Влог о походе в горы")
         shot("a3-read-again")
         XCTAssertTrue(isOnScreen("Конец влога"), "прочитанный чат внизу")
 
