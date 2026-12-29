@@ -215,15 +215,14 @@ final class BBAPI {
     // MARK: Отправка
 
     func send(_ message: OutgoingMessage) async throws -> SendResult {
-        let json = try await post("threads/\(message.threadId)/send",
-                                  ["input": Self.input(message.text, message.attachments), "mode": .string(message.steers ? "steer-if-active" : "queue-if-active")],
-                                  idempotencyKey: message.id)
+        let body: [String: JSONValue] = ["input": Self.input(message.text, message.attachments), "mode": .string(message.steers ? "steer-if-active" : "queue-if-active")]
+        let json = try await post("threads/\(message.threadId)/send", .object(body.merging(message.pick?.threadFields ?? [:]) { $1 }), idempotencyKey: message.id)
         return json["delivery"]?.string == "queued" ? .queued : .sent(sequence: json["messageSequence"]?.int)
     }
 
-    func createThread(project: String, text: String, attachments: [Attachment] = []) async throws -> ThreadSummary {
-        let json = try await post("threads", ["projectId": .string(project), "origin": "app", "input": Self.input(text, attachments),
-                                              "environment": ["type": "project-default"]])
+    func createThread(project: String, text: String, attachments: [Attachment] = [], pick: ModelPick? = nil) async throws -> ThreadSummary {
+        let body: [String: JSONValue] = ["projectId": .string(project), "origin": "app", "input": Self.input(text, attachments), "environment": ["type": "project-default"]]
+        let json = try await post("threads", .object(body.merging(pick?.fields ?? [:]) { $1 }))
         guard let thread = ThreadSummary(json) else { throw APIError.invalidResponse }
         return thread
     }
@@ -267,6 +266,37 @@ final class BBAPI {
     private static func input(_ text: String, _ attachments: [Attachment]) -> JSONValue {
         let words: [JSONValue] = text.isEmpty ? [] : [["type": "text", "text": .string(text), "mentions": []]]
         return .array(words + attachments.compactMap(\.uploaded))
+    }
+
+    // MARK: Модели
+
+    /// Чем ответит агент, если ничего не менять.
+    func execution(at place: ModelStore.Place) async throws -> Execution {
+        let raw: JSONValue
+        var agent: String?
+        switch place {
+        case .thread(let id, let own, _):
+            agent = own
+            raw = try await get("threads/\(id)/default-execution-options")
+        case .project(let id):
+            let remembered = try await get("projects/\(id)/default-execution-options")
+            // В проекте ещё не было тредов: bb сам подбирает агента и модель.
+            raw = remembered == .null ? try await get("projects/\(id)/new-thread-execution") : remembered
+        }
+        guard let execution = Execution(raw, agent: agent) else { throw APIError.invalidResponse }
+        return execution
+    }
+
+    func models(of agent: String, at place: ModelStore.Place) async throws -> ModelCatalog {
+        let path = "system/execution-options"
+        switch place {
+        case .project(let id): return ModelCatalog(try await get(path, ["providerId": agent, "projectId": id]))
+        case .thread(_, _, let environment?):
+            // Рабочей папки треда может уже не быть, а модели от неё почти не зависят.
+            do { return ModelCatalog(try await get(path, ["providerId": agent, "environmentId": environment])) } catch APIError.http {}
+        case .thread: break
+        }
+        return ModelCatalog(try await get(path, ["providerId": agent]))
     }
 
     // MARK: Файлы и голос

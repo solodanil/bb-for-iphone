@@ -99,6 +99,21 @@ if (process.argv[3] === "forms") {
   form("thr_tool", "Отчёт через Codex", { kind: "provider-codex/mcp-elicitation", title: "sheets", data: { kind: "tool_approval", serverName: "sheets", message: "Записать строки в таблицу?", toolName: "append_rows", toolDescription: "Добавляет строки в конец листа", params: [{ name: "sheet", label: "Лист", value: "Декабрь" }], omittedParamCount: 0, scopes: ["session", "always"] } });
 }
 const answers = [];
+// Агенты, модели и то, чем отвечает каждый тред и проект.
+const efforts = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", ultracode: "Ultracode", max: "Max" };
+const model = (id, displayName, levels, extra = {}) => ({ id, model: id, displayName, isDefault: false, defaultReasoningEffort: "medium", supportedReasoningEfforts: levels.map((reasoningEffort) => ({ reasoningEffort })), ...extra });
+const agent = (id, displayName) => ({ id, displayName, available: true, reasoningLevels: Object.entries(efforts).map(([id, label]) => ({ id, label })), serviceTiers: [{ id: "default", label: "Default" }, { id: "fast", label: "Fast" }], capabilities: { permissionModes: ["accept-edits", "auto", "full"] } });
+const everyEffort = Object.keys(efforts), basicEfforts = ["low", "medium", "high"], slow = { supportedServiceTiers: [{ id: "default" }] };
+const agents = [agent("claude-code", "Claude Code"), agent("codex", "Codex"), agent("acp-grok", "Grok Build")];
+const catalogs = {
+  "claude-code": [model("claude-opus-5-6", "Opus 5.6", everyEffort, { isDefault: true }), model("claude-fable-5-2", "Fable 5.2", everyEffort, slow), model("claude-sonnet-5-6", "Sonnet 5.6", everyEffort), model("claude-haiku-5-5", "Haiku 5.5", basicEfforts, slow), model("claude-opus-5-5", "Opus 5.5", everyEffort), model("claude-sonnet-5", "Sonnet 5", basicEfforts, slow)],
+  codex: [model("gpt-6.3-astra", "GPT-6.3-Astra", ["low", "medium", "high", "xhigh"], { isDefault: true, defaultReasoningEffort: "low" }), model("gpt-6.2-sol", "GPT-6.2-Sol", basicEfforts), model("gpt-6.1-terra", "GPT-6.1 Terra", basicEfforts, slow)],
+};
+const usual = { providerId: "claude-code", model: "claude-opus-5-6", reasoningLevel: "xhigh", permissionMode: "auto", serviceTier: "default" };
+const executions = new Map();
+const choice = ({ providerId, model, reasoningLevel, serviceTier, permissionMode }) => Object.fromEntries(Object.entries({ providerId, model, reasoningLevel, serviceTier, permissionMode }).filter(([, value]) => value !== undefined));
+/** Настоящий сервер тоже запоминает последнее исполнение. */
+const remember = (id, input) => { const picked = choice(input); if (Object.keys(picked).length) { answers.push({ picked: id, ...picked }); executions.set(id, { ...(executions.get(id) ?? usual), ...picked }); } };
 // Вопросы для кнопок в уведомлении: один короткий от ask-owner и команда, которая в уведомление не помещается.
 const asked = (threadId, payload, origin) => ({ id: `int_${threadId}_push`, threadId, status: "pending", createdAt: Date.now(), payload, ...(origin ? { origin } : {}) });
 const question = {
@@ -437,9 +452,22 @@ const server = createServer(async (req, res) => {
     const result = pages[`${plugin[1]}/${plugin[2]}`]?.(input);
     return result === undefined ? json(res, 404, { ok: false, error: { code: "not_found", message: plugin[2] } }) : json(res, 200, { ok: true, result });
   }
+  if (url.pathname === "/api/v1/system/execution-options") {
+    const models = catalogs[url.searchParams.get("providerId")] ?? [];
+    return json(res, 200, { providers: agents, permissionCeiling: "full", models, selectedOnlyModels: [], modelLoadError: models.length ? null : { code: "missing_executable" } });
+  }
+  const chosen = url.pathname.match(/^\/api\/v1\/(threads|projects)\/([^/]+)\/(default-execution-options|new-thread-execution)$/u);
+  if (chosen?.[3] === "new-thread-execution") return json(res, 200, { providerId: usual.providerId, model: usual.model });
+  if (chosen) {
+    const { providerId, ...execution } = executions.get(chosen[2]) ?? usual;
+    // В «Влоге» ещё не было тредов.
+    if (chosen[2] === "proj_vlog" && !executions.has("proj_vlog")) return json(res, 200, null);
+    return json(res, 200, chosen[1] === "threads" ? { ...execution, source: "client/turn/requested" } : { providerId, ...execution });
+  }
   const [, id, action, item, verb] = url.pathname.match(/^\/api\/v1\/threads\/([^/]+)\/([^/]+)(?:\/([^/]+))?(?:\/([^/]+))?$/u) ?? [];
   if (url.pathname === "/api/v1/threads" && req.method === "POST") {
-    const created = thread(`thr_new${threads.length}`, text.slice(0, 60), { projectId: input.projectId, latestAttentionAt: Date.now(), createdAt: Date.now(), ...working });
+    const created = thread(`thr_new${threads.length}`, text.slice(0, 60), { projectId: input.projectId, latestAttentionAt: Date.now(), createdAt: Date.now(), ...working, providerId: input.providerId ?? usual.providerId });
+    remember(input.projectId, input); remember(created.id, input);
     threads.push(created); received.push(text); answers.push({ thread: created.id, project: input.projectId }); extra.set(created.id, [{ ...user(text), threadId: created.id }]);
     changed();
     return json(res, 200, created);
@@ -501,7 +529,7 @@ const server = createServer(async (req, res) => {
     if (action === "send") {
       const key = req.headers["idempotency-key"];
       if (!keys.has(key)) {
-        received.push(text);
+        received.push(text); remember(id, input);
         if (input.mode === "steer-if-active") answers.push({ threadId: id, steer: text });
         if (id === "thr_live" && found.status === "active") {
           const message = { id: `q${keys.size}`, threadId: id, content: input.input, state: "queued", sendAt: null, editable: true, updatedAt: Date.now() };
