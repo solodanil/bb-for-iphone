@@ -214,7 +214,16 @@ final class BBAPI {
 
     // MARK: Отправка
 
+    /// В архивный тред bb не пишет. Раз человек туда ответил, тред ему снова нужен: возвращаем и отправляем ещё раз.
+    /// Ключ тот же: отказов сервер по нему не помнит.
     func send(_ message: OutgoingMessage) async throws -> SendResult {
+        do { return try await deliver(message) } catch APIError.http(_, "archived") {
+            try await perform(.unarchive, thread: message.threadId)
+            return try await deliver(message)
+        }
+    }
+
+    private func deliver(_ message: OutgoingMessage) async throws -> SendResult {
         let body: [String: JSONValue] = ["input": Self.input(message.text, message.attachments), "mode": .string(message.steers ? "steer-if-active" : "queue-if-active")]
         let json = try await post("threads/\(message.threadId)/send", .object(body.merging(message.pick?.threadFields ?? [:]) { $1 }), idempotencyKey: message.id)
         return json["delivery"]?.string == "queued" ? .queued : .sent(sequence: json["messageSequence"]?.int)
@@ -513,7 +522,11 @@ final class BBAPI {
         }
     }
 
-    private static func code(_ data: Data) -> String? { (try? JSONValue(data: data))?["code"]?.string }
+    /// Код thread_not_writable общий для архивного, удалённого и останавливающегося треда, поэтому вместо него берём причину.
+    private static func code(_ data: Data) -> String? {
+        guard let json = try? JSONValue(data: data), let code = json["code"]?.string else { return nil }
+        return code == "thread_not_writable" ? json["details"]?["reason"]?.string ?? code : code
+    }
 
     private static func map(_ error: ConnectError) -> APIError {
         switch error {

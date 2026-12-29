@@ -531,6 +531,7 @@ const server = createServer(async (req, res) => {
       return json(res, 200, {});
     }
     if (action === "send" && interactions.has(id)) return json(res, 409, { code: "awaiting_user_interaction" });
+    if (action === "send" && found.archivedAt != null) return json(res, 409, { code: "thread_not_writable", message: "Thread is archived", details: { reason: "archived", archivedAt: found.archivedAt, threadStatus: found.status } });
     if (action === "send") {
       const key = req.headers["idempotency-key"];
       if (!keys.has(key)) {
