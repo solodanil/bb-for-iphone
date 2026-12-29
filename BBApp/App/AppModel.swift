@@ -51,6 +51,9 @@ final class AppModel {
     @ObservationIgnored private var listIsStale = false
     @ObservationIgnored private var pendingArchive = PendingArchive()
     @ObservationIgnored private var isActive = false
+    /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
+    @ObservationIgnored private var sleptAt: Date? = .now
+    @ObservationIgnored private var cachedList: Task<Void, Never>?
     @ObservationIgnored private var drafts: [String: String] = [:]
     /// Растёт, когда в черновики вернулся неотправленный ответ: открытый чат перечитывает поле ввода.
     private(set) var returnedReplies = 0
@@ -162,8 +165,10 @@ final class AppModel {
             realtime.start()
             Task { await push.refresh() }
         }
+        let cachedList = Task { await loadCachedList() }
+        self.cachedList = cachedList
         Task {
-            await loadCachedList()
+            await cachedList.value
             outbox.restore(await cache.outbox())
             let used = outbox.messages.flatMap(\.attachments) + draftAttachments.values.flatMap(\.self)
             await AttachmentFiles.removeAll(except: Set(used.map(\.id)))
@@ -181,6 +186,7 @@ final class AppModel {
         case .active:
             guard !isActive else { return }
             isActive = true
+            dropOldConnections()
             sessions.renewIfDue()
             realtime?.resume()
             Task { await push.refresh() }
@@ -193,6 +199,10 @@ final class AppModel {
             outbox.wake()
         case .background:
             isActive = false
+            sleptAt = .now
+            // Запрос, который застанет сон, задержал бы свежий список.
+            listRefresh?.cancel()
+            listRefresh = nil
             dictation.interrupt()
             realtime?.suspend()
             timeline?.flush()
@@ -203,6 +213,14 @@ final class AppModel {
         default:
             break
         }
+    }
+
+    /// Пока приложение спало, соединения могли оборваться молча: запрос по такому висит до тайм-аута. Новое открывается за доли секунды.
+    /// Нажатие на уведомление приходит раньше, чем приложение становится активным, поэтому вызываем из обоих мест.
+    private func dropOldConnections() {
+        guard let slept = sleptAt else { return }
+        sleptAt = nil
+        if Date.now.timeIntervalSince(slept) > 10 { URLSession.bbConnect.flush {} }
     }
 
     func signOut() {
@@ -274,7 +292,7 @@ final class AppModel {
         openedOutsideList = thread
         let cache = cache
         let store = TimelineStore(threadId: thread.id, source: .init(
-            latest: { try await api.timeline(thread: $0) },
+            latest: { try await api.timeline(thread: $0, after: $1) },
             older: { try await api.olderTimeline(thread: $0, before: $1) },
             watch: { [weak realtime] in realtime?.watchTimeline(thread: $0, tag: $1) },
             unwatch: { [weak realtime] in realtime?.unwatchTimeline(thread: $0) },
@@ -307,15 +325,36 @@ final class AppModel {
         markRead(thread)
     }
 
-    /// Тред со страницы плагина: он может быть и в архиве, тогда его нет в списке.
-    /// По нажатию на уведомление нужен свежий: сохранённый список ещё не знает о новом ответе.
-    func thread(_ id: String, isFresh: Bool = false) async -> ThreadSummary? {
-        let known = threads.first { $0.id == id }
-        if let known, !isFresh { return known }
+    /// Тред со страницы плагина или из уведомления: он может быть и в архиве, тогда его нет в списке.
+    func thread(_ id: String) async -> ThreadSummary? {
+        dropOldConnections()
+        // Приложение только запустилось: список с диска вот-вот появится, а сервер ответит позже.
+        await cachedList?.value
+        if let known = threads.first(where: { $0.id == id }) { return known }
         do { return try await requireAPI().thread(id) } catch {
-            if let known { return known }
-            actionError = error as? APIError == .http(status: 404, code: "thread_not_found") ? "Этого треда больше нет" : (error as? APIError)?.message
+            actionError = Self.isGone(error) ? Self.goneThread : (error as? APIError)?.message
             return nil
+        }
+    }
+
+    private static let goneThread = "Этого треда больше нет"
+    private static func isGone(_ error: Error) -> Bool { error as? APIError == .http(status: 404, code: "thread_not_found") }
+
+    /// Из уведомления тред открывается сразу, по сохранённому списку. О новом ответе тот ещё не знает: спрашиваем сервер, пока грузится лента.
+    func refreshOpened(_ id: String) async {
+        let entered = visit.number
+        do {
+            let fresh = try await requireAPI().thread(id)
+            // Успел обновиться весь список, или человек уже ушёл отсюда.
+            guard timeline?.threadId == id, visit.number == entered else { return }
+            if let index = threads.firstIndex(where: { $0.id == id }) { threads[index] = fresh } else { openedOutsideList = fresh }
+            guard isChatVisible else { return }
+            if fresh.isUnread { enter(fresh, isLate: true) }
+            markRead(fresh)
+        } catch {
+            guard Self.isGone(error), timeline?.threadId == id else { return }
+            closeThread()
+            actionError = Self.goneThread
         }
     }
 
@@ -695,12 +734,15 @@ final class AppModel {
             guard !Task.isCancelled else { return }
             pendingArchive.forget(archived)
             let next = loaded.filter { !pendingArchive.hides($0.id) }
+            let shown = openThread
             if next != threads { threads = next }
             listError = nil
             hasLoadedList = true
             listUpdatedAt = .now
             if let timeline, let thread = next.first(where: { $0.id == timeline.threadId }), isActive, isChatVisible {
-                if isListOutdated, thread.isUnread { enter(thread, isLate: true) }
+                // Этот ответ уже показали и отметили, просто список запросили раньше отметки.
+                let isSeen = shown.map { $0.id == thread.id && !$0.isUnread && $0.updatedAt >= thread.updatedAt } ?? false
+                if isListOutdated, thread.isUnread, !isSeen { enter(thread, isLate: true) }
                 markRead(thread)
             }
             isListOutdated = false

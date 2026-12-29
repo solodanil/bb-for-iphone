@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 // Адрес в приложении: http://demo.localhost:<порт>, код ABCD-EFGH.
 // CARDS=<папка> добавляет тред «Карточки»: ответ из answer.md, код плагина genui (app.js, app.css) и ответы настоящего bb на его вызовы
 // из replies.json вида {"POST /путь {тело}": "ответ"}. В репозитории этой папки нет.
-// Управление: POST /mock/{revoke|expire|drop|offline|online|burst|swallow|quiet|talk|long|report|finish|brief-new|brief-old|brief-none|restore|push-…}
+// Управление: POST /mock/{revoke|expire|drop|offline|online|burst|swallow|quiet|talk|long|report|finish|brief-new|brief-old|brief-none|restore|push-…|slow-<мс>}
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -18,6 +18,7 @@ const now = Date.now();
 let credential = null;
 let cookie = null;
 let offline = false;
+let delay = 0;
 let sessionsOpened = 0;
 const sockets = new Set();
 const thread = (id, title, extra = {}) => ({ id, title, titleFallback: title, providerId: "claude-code", projectId: "proj_1", status: "idle", runtime: { displayStatus: "idle" },
@@ -339,6 +340,9 @@ const server = createServer(async (req, res) => {
     changed();
     return json(res, 200, {});
   }
+  // /mock/slow-3000: каждый ответ bb идёт три секунды, как при плохой связи. /mock/slow-0 возвращает как было.
+  const slow = url.pathname.match(/^\/mock\/slow-(\d+)$/u);
+  if (slow) { delay = Number(slow[1]); return json(res, 200, {}); }
   const theme = url.pathname.match(/^\/mock\/theme-(dark|light)-([\w-]+)$/u);
   if (theme) { execFileSync("xcrun", ["simctl", "ui", theme[2], "appearance", theme[1]]); return json(res, 200, {}); }
   switch (url.pathname) {
@@ -379,6 +383,7 @@ const server = createServer(async (req, res) => {
   }
   if (!authorized(req)) return html(res, 200);
   if (offline) return html(res, 503);
+  if (delay > 0) await new Promise((done) => setTimeout(done, delay));
   const input = body ? JSON.parse(body) : null;
   const text = input?.input?.find((item) => item.type === "text")?.text ?? "";
   const files = (input?.input ?? []).filter((item) => item.type !== "text");
@@ -556,7 +561,8 @@ const server = createServer(async (req, res) => {
   if (action === "interactions") return json(res, 200, interactions.has(id) ? [interactions.get(id)] : []);
   if (url.pathname === "/api/v1/threads/thr_live/timeline") {
     const before = url.searchParams.get("beforeAnchorSeq");
-    if (before === null) return json(res, 200, latest());
+    const known = history.get(url.searchParams.get("afterTag"));
+    if (before === null) return json(res, 200, known ? diff(known, latest()) : latest());
     const end = rows.findIndex((r) => r.sourceSeqStart === Number(before));
     return end < 0 ? json(res, 400, { code: "invalid_request" }) : json(res, 200, page(Math.max(0, end - 9), end, "older"));
   }

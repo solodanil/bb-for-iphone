@@ -161,7 +161,11 @@ struct MainView: View {
 
     private func openFromNotification(_ id: String) {
         dismissSheets()
-        Task { if let thread = await model.thread(id, isFresh: true) { open(thread) } }
+        Task {
+            guard let thread = await model.thread(id) else { return }
+            open(thread)
+            await model.refreshOpened(id)
+        }
     }
 
     private func open(id: String, message: Int? = nil) { Task { if let thread = await model.thread(id) { open(thread, message: message) } } }

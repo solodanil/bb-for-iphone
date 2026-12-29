@@ -1,5 +1,11 @@
 import Foundation
 
+/// Ответ на запрос ленты: окно целиком или только то, что изменилось после известного нам тега.
+nonisolated enum TimelineAnswer: Sendable {
+    case whole(TimelineWindow)
+    case delta(JSONValue)
+}
+
 /// Порт `applyThreadTimelineDelta` из bb (packages/server-contract/src/thread-timeline-delta.ts).
 /// Возвращает nil, если дельта не ложится на текущее окно: тогда ленту надо запросить целиком.
 nonisolated extension TimelineWindow {
