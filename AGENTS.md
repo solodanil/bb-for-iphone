@@ -10,8 +10,11 @@
 
 ```bash
 xcodebuild build-for-testing -scheme BBApp -destination "generic/platform=iOS" \
-  -derivedDataPath build/DerivedData CODE_SIGNING_ALLOWED=NO -quiet
+  -derivedDataPath /tmp/bb-dd-bb-iphone CODE_SIGNING_ALLOWED=NO -quiet
 ```
+
+- Собирай один раз, в конце работы, и только если менялся Swift-код или проект Xcode. Для правок в документации, `Web` и `Server` сборка не нужна.
+- Папка `/tmp/bb-dd-bb-iphone` общая для всех тредов, свою не заводи: каждая занимает около половины гигабайта. Если Xcode пишет `database is locked`, там идёт другая сборка: дождись её и повтори.
 
 Если менял UI-тесты, собери так же схему `BBAppUITests`. Тесты посредника пушей симулятору не нужны, их запускай как обычно: `node --test` в `Server/push-relay`.
 
