@@ -1,6 +1,6 @@
 import Foundation
 
-/// Страница «Сегодня»: бриф, который собирает агент, и вчерашние факты.
+/// Страница «Сегодня»: бриф, который собирает агент, сон, тренировки и то, что ждёт в работе.
 nonisolated struct TodayBrief: Hashable, Sendable {
     enum Scope: String, CaseIterable, Hashable, Sendable {
         case day, week
@@ -8,9 +8,12 @@ nonisolated struct TodayBrief: Hashable, Sendable {
     }
 
     struct PlanItem: Hashable, Sendable {
+        /// Вид события, от него цвет на шкале дня.
+        enum Kind: String, Hashable, Sendable { case work, call, people, travel, sport, study, fun, place, event }
+
+        let kind: Kind
         let time: String?
         let title: String
-        let note: String?
         /// Начало и конец в минутах от полуночи; конец раньше начала значит, что событие уходит за полночь.
         var start: Int?
         var end: Int?
@@ -81,12 +84,40 @@ nonisolated struct TodayBrief: Hashable, Sendable {
         let title: String
         let channel: String
         let link: URL?
+        /// Имя канала в Telegram, по нему плагин отдаёт аватарку.
+        var handle: String? {
+            guard let link, link.host() == "t.me", link.pathComponents.count > 2 else { return nil }
+            return link.pathComponents[1].wholeMatch(of: /[A-Za-z]\w{3,31}/).map { String($0.output) }
+        }
+    }
+
+    /// Черновик ответа, который ассистент положил в чат Telegram.
+    struct Draft: Hashable, Sendable {
+        let name: String
+        let reason: String
+        let link: URL?
+    }
+
+    /// Открытый PR пользователя.
+    struct Pull: Hashable, Sendable {
+        let title: String
+        let repo: String
+        let number: Int
+        let isDraft: Bool
+        let status: String
+        let updatedAt: Date?
+        let link: URL?
+
+        var note: String { "\(repo) #\(number), \(status)" }
     }
 
     struct Night: Hashable, Sendable {
+        /// День пробуждения.
         let day: String
         let start: String
         let end: String
+        /// Отбой и подъём в минутах от полуночи дня пробуждения: отбой до полуночи отрицательный.
+        let from: Int, to: Int
         let minutes: Int
         /// Минуты по фазам, если часы их записали.
         let deep: Int?, rem: Int?, light: Int?
@@ -102,6 +133,9 @@ nonisolated struct TodayBrief: Hashable, Sendable {
         let day: String
         let title: String
         let minutes: Int
+        let sets: Int
+        /// Поднято за тренировку, кг.
+        let volume: Int
         let exercises: [Exercise]
     }
 
@@ -113,6 +147,14 @@ nonisolated struct TodayBrief: Hashable, Sendable {
     let phrases: [DayPart: Phrase]
     let errands: [Errand]
     let posts: [Post]
+    /// День дайджеста: утром, пока нового нет, плагин отдаёт вчерашний.
+    let postsDay: String?
+    let drafts: [Draft]
+    let pulls: [Pull]
+    /// Сколько ещё PR не менялись больше месяца.
+    let olderPulls: Int
+    /// Сон приходит через P.R.O.; без входа его неоткуда взять.
+    let hasSleepSource: Bool
     let nights: [Night]
     let workouts: [Workout]
     var done: Set<String>
@@ -138,6 +180,11 @@ nonisolated struct TodayBrief: Hashable, Sendable {
         var errandIds: Set<String> = []
         errands = (brief?["errands"]?.array ?? []).compactMap(Errand.init).filter { errandIds.insert($0.id).inserted }
         posts = (raw["channels"]?["items"]?.array ?? []).compactMap(Post.init)
+        postsDay = raw["channels"]?["date"]?.string
+        drafts = (raw["drafts"]?.array ?? []).compactMap(Draft.init)
+        pulls = (raw["pulls"]?["items"]?.array ?? []).compactMap(Pull.init)
+        olderPulls = raw["pulls"]?["older"]?.int ?? 0
+        hasSleepSource = raw["proConnected"]?.bool ?? false
         nights = (raw["nights"]?.array ?? []).compactMap(Night.init)
         workouts = (raw["workouts"]?.array ?? []).compactMap(Workout.init)
         done = Set((raw["done"]?.array ?? []).compactMap(\.string))
@@ -173,6 +220,7 @@ private nonisolated extension TodayBrief.PlanItem {
     init?(_ raw: JSONValue) {
         guard let title = raw["title"]?.string else { return nil }
         self.title = title
+        kind = raw["icon"]?.string.flatMap(Kind.init) ?? .event
         time = raw["start"]?.string.map { $0.hasPrefix("0") ? String($0.dropFirst()) : $0 }
         let start = Self.minutes(raw["start"]?.string)
         self.start = start
@@ -181,8 +229,6 @@ private nonisolated extension TodayBrief.PlanItem {
         self.end = finish == start ? nil : finish
         hint = raw["hint"]?.string?.nonEmpty
         link = raw["link"]?.string.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" && $0.host() != nil ? $0 : nil }
-        let end = raw["end"]?.string.map { "до \($0)" }
-        note = [end, raw["hint"]?.string?.nonEmpty].compactMap(\.self).joined(separator: ", ").capitalizedFirst.nonEmpty
     }
 
     private static func minutes(_ clock: String?) -> Int? {
@@ -221,19 +267,52 @@ private nonisolated extension TodayBrief.Post {
     }
 }
 
+private nonisolated extension TodayBrief.Draft {
+    init?(_ raw: JSONValue) {
+        guard let name = raw["name"]?.string else { return nil }
+        // Личный чат открывается ссылкой tg://, супергруппа — обычной.
+        let link = raw["link"]?.string.flatMap(URL.init(string:)).flatMap { ["tg", "https"].contains($0.scheme?.lowercased()) ? $0 : nil }
+        self.init(name: name, reason: raw["why"]?.string ?? "", link: link)
+    }
+}
+
+private nonisolated extension TodayBrief.Pull {
+    init?(_ raw: JSONValue) {
+        guard let title = raw["title"]?.string, let number = raw["number"]?.int else { return nil }
+        let isDraft = raw["draft"]?.bool ?? false
+        let status = if raw["conflict"]?.bool == true { "конфликт с основной веткой" } else if isDraft { "черновик" } else {
+            switch raw["checks"]?.string {
+            case "failed": "проверки упали"
+            case "pending": "проверки идут"
+            case "ok": "проверки прошли"
+            default: "без проверок"
+            }
+        }
+        self.init(title: title, repo: raw["repo"]?.string?.split(separator: "/").last.map(String.init) ?? "", number: number, isDraft: isDraft, status: status,
+                  updatedAt: raw["updatedAt"]?.isoDate, link: raw["url"]?.string.flatMap(URL.init(string:)).flatMap { $0.scheme?.lowercased() == "https" ? $0 : nil })
+    }
+}
+
 private nonisolated extension TodayBrief.Night {
     init?(_ raw: JSONValue) {
-        guard let day = raw["date"]?.string, let minutes = raw["minutes"]?.int else { return nil }
+        guard let day = raw["date"]?.string, let minutes = raw["minutes"]?.int, let start = raw["start"]?.string, let end = raw["end"]?.string,
+              let from = Self.minutes(start, from: day), let to = Self.minutes(end, from: day), to > from else { return nil }
         let stages = raw["stages"]
-        self.init(day: day, start: String((raw["start"]?.string ?? "").suffix(5)), end: String((raw["end"]?.string ?? "").suffix(5)), minutes: minutes,
+        self.init(day: day, start: String(start.suffix(5)), end: String(end.suffix(5)), from: from, to: to, minutes: minutes,
                   deep: stages?["deep"]?.int, rem: stages?["rem"]?.int, light: stages?["light"]?.int)
+    }
+
+    private static func minutes(_ stamp: String, from day: String) -> Int? {
+        let parts = stamp.suffix(5).split(separator: ":").compactMap { Int($0) }
+        guard parts.count == 2 else { return nil }
+        return parts[0] * 60 + parts[1] - (stamp.prefix(10) < day ? 24 * 60 : 0)
     }
 }
 
 private nonisolated extension TodayBrief.Workout {
     init?(_ raw: JSONValue) {
         guard let start = raw["start"]?.string, let minutes = raw["minutes"]?.int else { return nil }
-        self.init(day: String(start.prefix(10)), title: raw["title"]?.string ?? "Тренировка", minutes: minutes, exercises: (raw["exercises"]?.array ?? []).compactMap { item in
+        self.init(day: String(start.prefix(10)), title: raw["title"]?.string ?? "Тренировка", minutes: minutes, sets: raw["sets"]?.int ?? 0, volume: raw["volume"]?.int ?? 0, exercises: (raw["exercises"]?.array ?? []).compactMap { item in
             item["name"]?.string.map { .init(name: $0, sets: item["sets"]?.int ?? 0, best: item["best"]?.string ?? "") }
         })
     }
@@ -246,134 +325,18 @@ nonisolated struct TodaySection: Hashable, Sendable {
 
     let status: Status
     let data: JSONValue?
+    /// Когда данные получены. При ошибке это время последней удачной загрузки.
+    var loadedAt: Date?
+    var message: String?
 
-    init(status: Status, data: JSONValue? = nil) {
+    init(status: Status, data: JSONValue? = nil, loadedAt: Date? = nil, message: String? = nil) {
         self.status = status
         self.data = data
+        self.loadedAt = loadedAt
+        self.message = message
     }
 
     init(_ raw: JSONValue) {
-        self.init(status: raw["status"]?.string.flatMap(Status.init) ?? .error, data: raw["data"])
+        self.init(status: raw["status"]?.string.flatMap(Status.init) ?? .error, data: raw["data"], loadedAt: raw["fetchedAt"]?.date, message: raw["message"]?.string?.nonEmpty)
     }
-}
-
-/// Строка блока «Вчера» и экран, который за ней открывается.
-nonisolated struct DayFact: Hashable, Identifiable, Sendable {
-    struct Line: Hashable, Sendable {
-        let title: String
-        let value: String
-    }
-
-    struct Group: Hashable, Sendable {
-        let title: String?
-        let lines: [Line]
-    }
-
-    let id: String
-    let title: String
-    let value: String
-    var text: String?
-    var groups: [Group] = []
-    var isOpenable: Bool { !groups.isEmpty || text != nil }
-}
-
-nonisolated extension TodayBrief {
-    func facts(_ scope: Scope, sections: [TodaySection.Source: TodaySection], today: Date = .now, _ calendar: Calendar = .current) -> [DayFact] {
-        let days = scope == .week ? Self.week(of: today, calendar) : [calendar.date(byAdding: .day, value: -1, to: today).map { Ru.key($0, calendar) } ?? ""]
-        return [
-            scope == .day ? sleep(on: Ru.key(today, calendar)) : sleep(in: days, calendar),
-            training(in: days, calendar),
-            sections[.food].flatMap { food($0, scope, calendar) },
-            sections[.finance].flatMap { money($0) },
-        ].compactMap(\.self)
-    }
-
-    private func sleep(on day: String) -> DayFact? {
-        guard let night = nights.first(where: { $0.day == day }) else { return nil }
-        let stages = [("Глубокий", night.deep), ("Быстрый", night.rem), ("Лёгкий", night.light)].compactMap { title, minutes in
-            minutes.map { DayFact.Line(title: title, value: Ru.duration(minutes: $0)) }
-        }
-        return DayFact(id: "sleep", title: "Сон", value: Ru.duration(minutes: night.minutes), text: texts["sleep"], groups: [
-            .init(title: nil, lines: [.init(title: "Уснул", value: night.start), .init(title: "Проснулся", value: night.end)]),
-            .init(title: "Фазы", lines: stages),
-        ].filter { !$0.lines.isEmpty })
-    }
-
-    private func sleep(in days: [String], _ calendar: Calendar) -> DayFact? {
-        let nights = nights.filter { days.contains($0.day) }.sorted { $0.day < $1.day }
-        guard !nights.isEmpty else { return nil }
-        let average = nights.map(\.minutes).reduce(0, +) / nights.count
-        return DayFact(id: "sleep", title: "Сон", value: "\(Ru.duration(minutes: average)) в среднем", text: texts["sleep"], groups: [
-            .init(title: "По ночам", lines: nights.map { .init(title: Self.weekday($0.day, calendar), value: Ru.duration(minutes: $0.minutes)) }),
-        ])
-    }
-
-    private func training(in days: [String], _ calendar: Calendar) -> DayFact? {
-        let workouts = workouts.filter { days.contains($0.day) }.sorted { $0.day < $1.day }
-        guard let first = workouts.first else { return nil }
-        let minutes = workouts.map(\.minutes).reduce(0, +)
-        let value = workouts.count == 1 ? Ru.plural(first.minutes, "минута", "минуты", "минут") : Ru.plural(workouts.count, "тренировка", "тренировки", "тренировок")
-        return DayFact(id: "workout", title: "Тренировка", value: value, text: texts["workout"], groups: workouts.map { workout in
-            let title = days.count == 1 ? workout.title : "\(workout.title), \(Self.weekday(workout.day, calendar).lowercased())"
-            return .init(title: title, lines: workout.exercises.map { .init(title: $0.name, value: $0.best.nonEmpty ?? Ru.plural($0.sets, "подход", "подхода", "подходов")) })
-        } + (workouts.count > 1 ? [.init(title: nil, lines: [.init(title: "Всего", value: Ru.duration(minutes: minutes))])] : []))
-    }
-
-    private func food(_ section: TodaySection, _ scope: Scope, _ calendar: Calendar) -> DayFact? {
-        guard section.status == .ok, let data = section.data else { return Self.missing("food", "Еда", section.status) }
-        let text = texts["food"]
-        if scope == .week {
-            let average = data["averages"]
-            guard let kcal = average?["avg_kcal"]?.int else { return DayFact(id: "food", title: "Еда", value: "Не записана") }
-            return DayFact(id: "food", title: "Еда", value: "\(Ru.number(kcal)) ккал в день", text: text, groups: [
-                .init(title: "В среднем за день", lines: [Self.line("Калории", average, "avg_kcal", "goal_kcal", "ккал"), Self.line("Белки", average, "avg_protein", "goal_protein", "г"),
-                                                          Self.line("Жиры", average, "avg_fat", nil, "г"), Self.line("Углеводы", average, "avg_carb", nil, "г")].compactMap(\.self)),
-                .init(title: "По дням", lines: (data["days"]?.array ?? []).compactMap { day in
-                    guard let key = day["date"]?.string else { return nil }
-                    return .init(title: Self.weekday(key, calendar), value: day["status"]?.string == "missing" ? "не записан" : "\(Ru.number(day["kcal"]?.int ?? 0)) ккал")
-                }),
-            ].filter { !$0.lines.isEmpty })
-        }
-        guard let kcal = data["kcal"]?.int, kcal > 0, data["status"]?.string != "missing" else { return DayFact(id: "food", title: "Еда", value: "Не записана") }
-        let meals = [("Завтрак", "breakfast"), ("Обед", "lunch"), ("Перекусы", "snack"), ("Ужин", "dinner")].compactMap { title, key -> DayFact.Line? in
-            guard let kcal = data["meals"]?[key]?["kcal"]?.int, kcal > 0 else { return nil }
-            return .init(title: title, value: "\(Ru.number(kcal)) ккал")
-        }
-        return DayFact(id: "food", title: "Еда", value: "\(Ru.number(kcal)) ккал", text: text, groups: [
-            .init(title: nil, lines: [Self.line("Калории", data, "kcal", "goal_kcal", "ккал"), Self.line("Белки", data, "protein", "goal_protein", "г"),
-                                      Self.line("Жиры", data, "fat", nil, "г"), Self.line("Углеводы", data, "carb", nil, "г"),
-                                      Self.line("Клетчатка", data, "fiber_g", "goal_fiber_g", "г")].compactMap(\.self)),
-            .init(title: "По приёмам", lines: meals),
-        ].filter { !$0.lines.isEmpty })
-    }
-
-    private func money(_ section: TodaySection) -> DayFact? {
-        guard section.status == .ok, let data = section.data, let spent = data["spent"]?.double else { return Self.missing("finance", "Деньги", section.status) }
-        var lines = [DayFact.Line(title: "Потрачено", value: Ru.rubles(spent))]
-        if let usual = data["usual"]?.double { lines.append(.init(title: "Обычно", value: Ru.rubles(usual))) }
-        let rows = (data["rows"]?.array ?? []).compactMap { row -> DayFact.Line? in
-            guard let name = row["name"]?.string, let amount = row["amount"]?.double else { return nil }
-            return .init(title: name, value: Ru.rubles(abs(amount)))
-        }
-        var budget: [DayFact.Line] = []
-        if let limit = data["budget"]?["limit"]?.double, limit > 0 {
-            budget = [.init(title: "Лимит", value: Ru.rubles(limit))]
-            if let left = data["budget"]?["left"]?.double { budget.append(.init(title: left < 0 ? "Перерасход" : "Осталось", value: Ru.rubles(abs(left)))) }
-        }
-        return DayFact(id: "finance", title: "Деньги", value: Ru.rubles(spent), text: texts["finance"], groups: [
-            .init(title: nil, lines: lines), .init(title: "Траты", lines: rows), .init(title: "Бюджет месяца", lines: budget),
-        ].filter { !$0.lines.isEmpty })
-    }
-
-    private static func missing(_ id: String, _ title: String, _ status: TodaySection.Status) -> DayFact {
-        DayFact(id: id, title: title, value: status == .needsLogin ? "Нужен вход в bb" : "Не загрузилось")
-    }
-
-    private static func line(_ title: String, _ data: JSONValue?, _ key: String, _ goal: String?, _ unit: String) -> DayFact.Line? {
-        guard let value = data?[key]?.double else { return nil }
-        let target = goal.flatMap { data?[$0]?.double }.map { " из \(Ru.number(Int($0.rounded())))" } ?? ""
-        return .init(title: title, value: "\(Ru.number(Int(value.rounded())))\(target) \(unit)")
-    }
-
-    private static func weekday(_ key: String, _ calendar: Calendar) -> String { Ru.day(key, calendar).map { Ru.weekday($0, calendar) } ?? key }
 }

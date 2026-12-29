@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import WidgetKit
 
 /// Данные страниц из меню. Живут, пока открыто приложение: повторный заход показывает прошлое сразу
@@ -10,6 +11,8 @@ final class PagesModel {
 
     private(set) var briefs: [TodayBrief.Scope: TodayBrief] = [:]
     private(set) var sections: [TodayBrief.Scope: [TodaySection.Source: TodaySection]] = [:]
+    /// Аватарки каналов из дайджеста, по имени канала.
+    private(set) var channelAvatars: [String: UIImage] = [:]
     private(set) var decisions: DecisionList?
     private(set) var board: TaskBoard?
     private(set) var taskThreads: [String: [TaskThread]] = [:]
@@ -39,6 +42,7 @@ final class PagesModel {
         generation += 1
         briefs = [:]
         sections = [:]
+        channelAvatars = [:]
         decisions = nil
         board = nil
         taskThreads = [:]
@@ -98,6 +102,46 @@ final class PagesModel {
         async let finance: Void = loadSection(.finance, scope, day, isFresh)
         await loadBrief(scope)
         _ = await (food, finance)
+    }
+
+    /// Плагин что-то поменял: пришёл сон, собрался бриф, отметили обещание. Перечитываем то, что уже открывали.
+    func refreshToday() async {
+        for scope in TodayBrief.Scope.allCases where briefs[scope] != nil {
+            // Дому хватает брифа, еду и деньги обновляем только для открытой страницы.
+            if sections[scope] == nil { await loadBrief(scope) } else { await loadToday(scope) }
+        }
+    }
+
+    func reload(_ source: TodaySection.Source, _ scope: TodayBrief.Scope) async { await loadSection(source, scope, startDay(), true) }
+
+    func loadChannelAvatar(_ handle: String) async {
+        guard channelAvatars[handle] == nil, let api = try? api() else { return }
+        let current = generation
+        guard let data = try? await api.channelAvatar(handle), let image = UIImage(data: data), current == generation else { return }
+        channelAvatars[handle] = image
+    }
+
+    /// Адрес, по которому входят в сервис.
+    func connect(_ service: TodayService) async -> URL? {
+        var url: URL?
+        await act("connect-\(service.rawValue)") { url = try await $0.connect(service) }
+        return url
+    }
+
+    func syncSleep(_ scope: TodayBrief.Scope) async {
+        var count = 0
+        guard await act("sleep", { count = try await $0.syncSleep() }) else { return }
+        if count == 0 { actionError = "P.R.O. пока не прислал сон: открой его на айфоне" }
+        await loadBrief(scope)
+    }
+
+    func importWorkouts(_ file: URL, _ scope: TodayBrief.Scope) async {
+        // Файл выбран в «Файлах»: вне песочницы его дают читать только между этими вызовами.
+        let isScoped = file.startAccessingSecurityScopedResource()
+        let text = try? String(contentsOf: file, encoding: .utf8)
+        if isScoped { file.stopAccessingSecurityScopedResource() }
+        guard let text else { return actionError = "Файл не прочитался" }
+        if await act("workouts", { try await $0.importWorkouts(text) }) { await loadBrief(scope) }
     }
 
     private func loadSection(_ source: TodaySection.Source, _ scope: TodayBrief.Scope, _ day: String, _ isFresh: Bool) async {
@@ -284,7 +328,7 @@ final class PagesModel {
             try await action(try api())
             return true
         } catch {
-            if !(error is CancellationError) { actionError = (error as? APIError)?.message ?? "Не получилось" }
+            if !(error is CancellationError) { actionError = (error as? PluginRefusal)?.message ?? (error as? APIError)?.message ?? "Не получилось" }
             return false
         }
     }

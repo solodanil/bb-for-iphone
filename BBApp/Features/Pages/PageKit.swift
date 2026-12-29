@@ -4,7 +4,6 @@ import SwiftUI
 enum PluginPage: Hashable {
     case today, decisions, tasks, usage, widgets
     case task(String)
-    case fact(DayFact)
 }
 
 struct PluginPageView: View {
@@ -18,13 +17,12 @@ struct PluginPageView: View {
         @Bindable var pages = model.pages
         Group {
             switch page {
-            case .today: TodayView(push: push, open: open)
+            case .today: TodayView(open: open)
             case .decisions: DecisionsView(open: open)
             case .tasks: TasksView(push: push)
             case .task(let id): TaskView(id: id, push: push, open: open).fadesUnderBar()
             case .usage: UsageView()
             case .widgets: WidgetsView(open: open)
-            case .fact(let fact): FactView(fact: fact).fadesUnderBar()
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -138,15 +136,28 @@ extension APIError {
     }
 }
 
-/// Подпись и карточка под ней.
+/// Подпись и карточка под ней. Между ними может стоять разбор: что значат цифры карточки.
 struct PageGroup<Content: View>: View {
     var title: String?
+    /// Мелочь справа от подписи: «сделано 2 из 5».
+    var aside: String?
+    var text: String?
+    /// Строкам отступ сверху и снизу не нужен, а графику нужен.
+    var inset: CGFloat = 0
     @ViewBuilder let content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if let title { Text(title).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).accessibilityAddTraits(.isHeader) }
-            VStack(spacing: 0) { content }.pageCard(vertical: 0)
+            if let title {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text(title).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    if let aside { Text(aside).monospacedDigit() }
+                }
+                .font(.bb(.subheadline)).foregroundStyle(BBColor.secondary)
+            }
+            if let text { LeadText(text: text).padding(.bottom, 4) }
+            VStack(spacing: 0) { content }.pageCard(vertical: inset)
         }
     }
 }
@@ -170,6 +181,47 @@ struct PageRows<Item: Hashable, Row: View>: View {
             if index > 0 { BBColor.line.frame(height: 1) }
             row(item)
         }
+    }
+}
+
+/// Первые строки карточки и кнопка, которая раскрывает остальные.
+struct FoldedRows<Item: Hashable, Row: View>: View {
+    let items: [Item]
+    let shown: Int
+    /// Подпись кнопки по числу спрятанных строк.
+    let more: (Int) -> String
+    @ViewBuilder let row: (Item) -> Row
+    @State private var isOpen = false
+
+    var body: some View {
+        PageRows(items: isOpen ? items : Array(items.prefix(shown)), row: row)
+        if items.count > shown {
+            BBColor.line.frame(height: 1)
+            Button { withAnimation(.smooth(duration: 0.25)) { isOpen.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Text(isOpen ? "Свернуть" : more(items.count - shown))
+                    Icon("ui-down", size: 16).rotationEffect(.degrees(isOpen ? 180 : 0))
+                }
+                .font(.bb(.subheadline)).foregroundStyle(BBColor.secondary)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+}
+
+/// Полоска «сколько из цели».
+struct PageBar: View {
+    /// От нуля до единицы.
+    let share: Double
+    var color = BBColor.text
+
+    var body: some View {
+        Capsule().fill(BBColor.line).frame(height: 6)
+            .overlay {
+                GeometryReader { box in Capsule().fill(color).frame(width: share <= 0 ? 0 : max(6, box.size.width * min(share, 1))) }
+            }
     }
 }
 
@@ -202,6 +254,8 @@ struct RowArrow: View {
 struct TwoLines: View {
     let title: String
     var note: String?
+    /// Красный хвост подписи: «просрочено».
+    var alert: String?
     var isStruck = false
 
     var body: some View {
@@ -209,10 +263,17 @@ struct TwoLines: View {
             Text(title).font(.bb(.body, .medium))
                 .strikethrough(isStruck)
                 .foregroundStyle(isStruck ? BBColor.secondary : BBColor.text)
-            if let note { Text(note).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
+            if let line { Text(line).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
         }
         .multilineTextAlignment(.leading)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var line: AttributedString? {
+        guard let alert else { return note.map { AttributedString($0) } }
+        var tail = AttributedString(alert)
+        tail.foregroundColor = BBColor.failed
+        return AttributedString(note.map { "\($0), " } ?? "") + tail
     }
 }
 

@@ -19,7 +19,9 @@ nonisolated enum Ru {
         return (value < 0 ? "−" : "") + grouped.joined()
     }
 
-    static func rubles(_ value: Double) -> String { number(Int(value.rounded())) + "\u{A0}₽" }
+    static func number(_ value: Double) -> String { number(Int(value.rounded())) }
+
+    static func rubles(_ value: Double) -> String { number(value) + "\u{A0}₽" }
 
     static func dollars(_ value: Double) -> String {
         value > 0 && value < 1 ? "<$1" : "$" + number(Int(value.rounded()))
@@ -39,6 +41,7 @@ nonisolated enum Ru {
     }
 
     static func dayMonth(_ date: Date, _ calendar: Calendar = .current) -> String { format("d MMMM", date, calendar) }
+    static func month(_ date: Date, _ calendar: Calendar = .current) -> String { format("LLLL", date, calendar) }
     static func weekday(_ date: Date, _ calendar: Calendar = .current) -> String { format("EEEE", date, calendar).capitalizedFirst }
     static func shortWeekday(_ date: Date, _ calendar: Calendar = .current) -> String {
         ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"][calendar.component(.weekday, from: date) - 1]
@@ -74,6 +77,11 @@ nonisolated enum Ru {
     static func key(_ date: Date, _ calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// День на столько дней позже или раньше, в том же виде.
+    static func shift(_ key: String, by days: Int, _ calendar: Calendar = .current) -> String {
+        day(key, calendar).flatMap { calendar.date(byAdding: .day, value: days, to: $0) }.map { Ru.key($0, calendar) } ?? key
     }
 
     private static func isYesterday(_ date: Date, _ now: Date, _ calendar: Calendar) -> Bool {
