@@ -15,6 +15,14 @@ nonisolated struct ProjectPickerTree {
         let isOpen: Bool
     }
 
+    /// Папка верхнего уровня со всеми проектами внутри, на какой бы глубине они ни лежали.
+    struct Group: Hashable, Identifiable, Sendable {
+        let id: String
+        /// Пусто, если папок нет и подписывать нечего.
+        let title: String?
+        var rows: [Row]
+    }
+
     let projects: [Project]
     let folders: ProjectFolders?
 
@@ -57,8 +65,28 @@ nonisolated struct ProjectPickerTree {
         return rows
     }
 
+    /// Все проекты сразу: папки в порядке списка тредов, потом то, что лежит вне папок, в конце скрытое.
+    func groups(query: String = "") -> [Group] {
+        let personal = Set(projects.filter(\.isPersonal).map(\.id))
+        var groups: [Group] = [], loose: [Row] = [], isInFolder = false
+        for row in rows(opened: Set(folders?.folders.keys.map(\.self) ?? []).union([Self.more]), query: query) {
+            if row.depth == 0 { isInFolder = row.project == nil }
+            guard let project = row.project else {
+                if row.depth == 0 { groups.append(Group(id: row.id, title: row.title, rows: [])) }
+                continue
+            }
+            if personal.contains(project) { continue }
+            if isInFolder { groups[groups.count - 1].rows.append(row) } else { loose.append(row) }
+        }
+        if !loose.isEmpty {
+            let place = groups.firstIndex { $0.id == Self.more } ?? groups.count
+            groups.insert(Group(id: "loose", title: groups.isEmpty ? nil : "Без папки", rows: loose), at: place)
+        }
+        return groups.filter { !$0.rows.isEmpty }
+    }
+
     /// Проекты, где недавно что-то происходило.
-    func recent(_ threads: [ThreadSummary]) -> [Row] {
+    func recent(_ threads: [ThreadSummary], limit: Int = recentLimit) -> [Row] {
         var last: [String: Date] = [:]
         for thread in threads where !thread.isHidden {
             guard let id = thread.projectId else { continue }
@@ -67,7 +95,7 @@ nonisolated struct ProjectPickerTree {
         }
         return projects.filter { !$0.isPersonal && last[$0.id] != nil }
             .sorted { last[$0.id]! > last[$1.id]! }
-            .prefix(Self.recentLimit)
+            .prefix(limit)
             .map { Row(id: "recent:" + $0.id, title: $0.name, art: art(of: $0.id), depth: 0, project: $0.id, isOpen: true) }
     }
 

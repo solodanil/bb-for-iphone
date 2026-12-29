@@ -109,7 +109,7 @@ final class HomeUITests: GatewayTestCase {
         XCTAssertFalse(note("Разобрать почту").exists)
 
         // Слова без поручения открывают «Сегодня».
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         XCTAssertTrue(app.links["Смету подрядчику"].waitForExistence(timeout: 10))
         app.links["Смету подрядчику"].tap()
         XCTAssertTrue(text("Ты обещал").waitForExistence(timeout: 20))

@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 // Фиктивный шлюз bb для проверки приложения в симуляторе: вход, сессия, список, живая лента.
-// Все данные придуманы. Запуск: node mock-gateway.mjs [порт] [questions|forms]
+// Все данные придуманы. Запуск: node mock-gateway.mjs [порт] [questions|forms|projects]
 // С questions ждут ответа ещё два треда: разрешение и план. С forms — четыре треда с формами плагинов.
+// С projects проектов шестнадцать: «Диплом» не помещается в недавние, «Курс» за краем ряда.
 // Адрес в приложении: http://demo.localhost:<порт>, код ABCD-EFGH.
 // CARDS=<папка> добавляет тред «Карточки»: ответ из answer.md, код плагина genui (app.js, app.css) и ответы настоящего bb на его вызовы
 // из replies.json вида {"POST /путь {тело}": "ответ"}. В репозитории этой папки нет.
@@ -66,9 +67,19 @@ function square(r, g, b) {
 }
 const icons = { "project:proj_personal": "glyph:message", "project:proj_trip": "glyph:plane", "project:proj_vlog": "glyph:mountain", "project:proj_app": square(40, 42, 48), "project:proj_ios": "glyph:smartphone",
   "folder:studio": square(70, 70, 230), "folder:apps": square(5, 163, 209), "folder:clients": square(20, 20, 22), "folder:learning": "glyph:graduation", "folder:life": "glyph:home", "folder:tools": "glyph:wrench" };
+if (process.argv[3] === "projects") {
+  const more = [["site", "Сайт", "clients", "globe"], ["shop", "Магазин", "clients", "star"], ["course", "Курс", "learning", "graduation"], ["thesis", "Статья", "learning", "message"], ["home", "Ремонт", "life", "home"],
+    ["run", "Марафон", "life", "mountain"], ["bot", "Чат-бот", "tools", "wrench"], ["watch", "watch-app", "apps", "smartphone"], ["music", "Музыка", "studio", "message"], ["photo", "Фотоархив 2026", "life", "home"]];
+  more.forEach(([id, name, folder, glyph], i) => {
+    projects.push({ id: `proj_${id}`, name, kind: "standard", sources: [] });
+    (layout.children[`folder:${folder}`] ??= []).push(`project:proj_${id}`);
+    icons[`project:proj_${id}`] = `glyph:${glyph}`;
+    if (i < 7) threads.push(thread(`thr_${id}`, `Тред: ${name}`, { projectId: `proj_${id}`, latestAttentionAt: now - (i + 65) * 60e3 }));
+  });
+}
 // Проект по словам вместо настоящей модели.
 const detect = (text) => {
-  const id = /поездк|билет/iu.test(text) ? "proj_trip" : /диплом/iu.test(text) ? "proj_study" : null;
+  const id = /поездк|билет/iu.test(text) ? "proj_trip" : /диплом/iu.test(text) ? "proj_study" : /лекци/iu.test(text) && projects.some((p) => p.id === "proj_course") ? "proj_course" : null;
   return id ? { kind: "project", projectId: id } : { kind: /погод/iu.test(text) ? "none" : "unclear", projectId: null };
 };
 // Карточки из макетов «Вопрос», «Запрос разрешения», «План» и решение плагина ask-owner.
@@ -613,6 +624,8 @@ const server = createServer(async (req, res) => {
 });
 
 server.on("upgrade", (req, socket) => {
+  // Отказ тоже может прийти в уже закрытое соединение: без обработчика весь шлюз падает.
+  socket.on("error", () => {});
   if (!authorized(req) || offline) { socket.end("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"); return; }
   const accept = createHash("sha1").update(req.headers["sec-websocket-key"] + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write(`HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\nconnection: Upgrade\r\nsec-websocket-accept: ${accept}\r\n\r\n`);

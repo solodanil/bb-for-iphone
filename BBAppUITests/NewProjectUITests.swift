@@ -54,13 +54,15 @@ final class NewProjectUITests: GatewayTestCase {
         try await openForm()
         XCTAssertTrue(text("Новая в podcast").waitForExistence(timeout: 10), "место запомнилось")
         app.buttons["Отмена"].tap()
-        app.buttons["Без проекта"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["podcast 2"].waitForNonExistence(timeout: 10), "без проекта в ряду только недавние")
-        app.buttons["Все проекты"].tap()
-        XCTAssertTrue(text("Недавние").waitForExistence(timeout: 10))
+        // Проект без тредов в ряду появляется, только пока выбран, а на экране «Проекты» он есть всегда.
         let created = app.buttons["podcast 2"].firstMatch
-        try await scroll(to: created)
-        XCTAssertTrue(created.isHittable, "новый проект виден в списке")
+        XCTAssertTrue(created.waitForExistence(timeout: 10))
+        try await Task.sleep(for: .seconds(1))
+        // Последний ряд сначала закрыт строкой поиска.
+        app.swipeUp()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(text("Без папки").exists && created.isHittable)
+        shot("n8-all")
         created.tap()
         await expectPicked("podcast 2")
         composer.tap()
@@ -69,29 +71,26 @@ final class NewProjectUITests: GatewayTestCase {
         try await expect(#""project":"proj_new"#)
     }
 
-    /// Выбранный проект подсвечен в ряду сверху, даже если тредов в нём ещё нет.
+    /// Выбранный проект подсвечен в ряду, даже если тредов в нём ещё нет.
     @MainActor private func expectPicked(_ name: String) async {
         let tile = app.buttons[name].firstMatch
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND isSelected == true"), object: tile)], timeout: 10)
     }
 
-    /// Лист открыт наполовину: первый свайп может только поднять его.
-    @MainActor private func scroll(to row: XCUIElement) async throws {
-        _ = row.waitForExistence(timeout: 2)
-        for _ in 0..<5 where !row.exists || !row.isHittable {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)))
+    @MainActor private func openForm() async throws {
+        let all = app.buttons["Все проекты"]
+        XCTAssertTrue(all.waitForExistence(timeout: 10))
+        for _ in 0..<4 where all.frame.maxX > app.frame.width {
+            let row = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 300, dy: all.frame.midY))
+            row.press(forDuration: 0.05, thenDragTo: row.withOffset(CGVector(dx: -250, dy: 0)))
             try await Task.sleep(for: .seconds(1))
         }
-    }
-
-    @MainActor private func openForm() async throws {
-        app.buttons["Все проекты"].tap()
-        XCTAssertTrue(text("Недавние").waitForExistence(timeout: 10))
-        let row = app.buttons["Новый проект…"]
-        try await scroll(to: row)
+        all.tap()
+        let add = app.buttons["Новый проект"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        try await Task.sleep(for: .seconds(1))
         shot("n1-list")
-        row.tap()
+        add.tap()
         XCTAssertTrue(app.textFields["project-name"].waitForExistence(timeout: 10))
         XCTAssertTrue(text("Новая в").waitForExistence(timeout: 10))
     }
