@@ -382,6 +382,12 @@ final class AppModel {
     /// Треды, в которых агент ждёт ответа.
     var waitingThreads: [ThreadSummary] { threads.filter { $0.activity == .waiting && !$0.isHidden }.sorted { $0.updatedAt > $1.updatedAt } }
 
+    /// Блок «Треды» на «Сегодня»: сначала ждущие ответа, потом непрочитанные. Дочерние видны через своего родителя.
+    var attentionThreads: [ThreadSummary] {
+        let shown = threads.filter { !$0.isHidden && $0.parentId == nil && ($0.activity == .waiting || $0.isUnread) }.sorted { $0.updatedAt > $1.updatedAt }
+        return shown.filter { $0.activity == .waiting } + shown.filter { $0.activity != .waiting }
+    }
+
     func closeThread() {
         timeline?.close()
         timeline = nil
@@ -854,6 +860,8 @@ final class AppModel {
             refreshList()
             if let timeline { refreshQueue(timeline.threadId) }
             interactions?.refresh()
+        case .plugin("today", "changed", _):
+            Task { await pages.refreshToday() }
         case .plugin(let id, let channel, let payload):
             guard id == Suggestion.plugin, channel == Suggestion.changed, let suggestions, payload["threadId"]?.string == suggestions.threadId else { return }
             Task { await suggestions.refresh() }

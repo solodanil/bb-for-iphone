@@ -138,20 +138,33 @@ const homeBrief = {
     { id: "mail", title: "Разобрать почту", hint: "", text: "Разбери мою почту: что срочно и кому ответить" }],
 };
 const overview = ({ scope }) => ({
-  brief: briefKind === "none" ? null : { scope, date: dayKey(), texts: { lead: scope === "day" ? "До обеда тихо, успеешь **разобрать почту**. **В 15:00 созвон** по макетам, а к ужину нужно **выехать в 18:50**." : "Неделя вышла ровной: сон на месте, а трат меньше обычного.", sleep: "Спал дольше обычного." },
-    plan: scope === "week" ? [] : [{ icon: "mail", title: "Почта и ответы", hint: "", start: "10:00", end: "11:00" }, { icon: "gym", title: "Тренировка", hint: "", start: "12:00", end: "13:30" }, { icon: "video", title: "Созвон по макетам", hint: "30 минут", start: "15:00" }, { icon: "food", title: "Ужин с друзьями", hint: "ехать 40 минут", start: "19:30" }],
+  brief: briefKind === "none" ? null : { scope, date: dayKey(), texts: { lead: scope === "day" ? "До обеда тихо, успеешь **разобрать почту**. **В 15:00 созвон** по макетам, а к ужину нужно **выехать в 18:50**." : "Неделя вышла ровной: сон на месте, а трат меньше обычного.", sleep: "Спал дольше обычного.", promises: "Начни со сметы: её ждали ещё вчера." },
+    plan: scope === "week" ? [] : [{ icon: "work", title: "Почта и ответы", hint: "", start: "10:00", end: "11:00" }, { icon: "sport", title: "Тренировка", hint: "", start: "12:00", end: "13:30" }, { icon: "call", title: "Созвон по макетам", hint: "30 минут", start: "15:00" }, { icon: "people", title: "Ужин с друзьями", hint: "ехать 40 минут", start: "19:30" }],
     promises: [{ who: "Подрядчик", what: "Отправить смету подрядчику", late: true }, { who: "Маша", what: "Скинуть фото с дачи", late: false }],
     ...(scope === "day" && briefKind === "new" ? homeBrief : {}),
     ahead: [{ date: dayKey(3), title: "Поезд в Казань", hint: "в 8:10 с Восточного" }, { date: dayKey(5), title: "Новый год", hint: "" }] },
-  done: [...kept], build: { running: false, error: null }, morningHour: 7, drafts: [], threads: [], pulls: null, proConnected: true,
+  done: [...kept], build: { running: false, error: null }, morningHour: 7, threads: [], proConnected: true,
+  drafts: scope === "week" ? [] : [{ name: "Маша", why: "спросила, где фото с дачи", at: new Date(now).toISOString(), link: "tg://user?id=1" }],
+  pulls: scope === "week" ? null : { older: 3, items: [[418, "Тёмная тема настроек", "ok", false], [421, "Вход по коду", "pending", false], [424, "Черновик поиска", null, true]].map(([number, title, checks, draft], i) => ({ repo: "demo/app", number, title, url: `https://example.com/${number}`, draft, updatedAt: new Date(now - (i + 1) * 5400e3).toISOString(), checks, conflict: false, threadId: null })) },
   channels: scope === "week" ? null : { date: dayKey(), items: [{ title: "Apple показала бету iOS 27.2", channel: "Разработка под iOS", why: "", link: "https://example.com/1" }, { title: "Как устроены очереди в Postgres", channel: "Бэкенд", why: "", link: "https://example.com/2" }] },
   nights: Array.from({ length: 14 }, (_, i) => night(-i, i === 0 ? 460 : 410 + (i * 37) % 80)).reverse(),
   workouts: [-9, -1].map((shift) => ({ start: `${dayKey(shift)}T12:05`, minutes: 52, title: "Ноги и спина", sets: 9, volume: 5400, exercises: [{ name: "Присед", sets: 4, best: "60 кг × 8" }, { name: "Тяга в наклоне", sets: 3, best: "45 кг × 10" }, { name: "Планка", sets: 2, best: "1 мин 20 с" }] })),
 });
-const foodDay = { status: "ok", kcal: 2140, goal_kcal: 2300, protein: 118, goal_protein: 130, fat: 74, carb: 231, fiber_g: 24, goal_fiber_g: 30, meals: { breakfast: meal(480), lunch: meal(760), snack: meal(180), dinner: meal(720) } };
-const section = ({ source, scope }) => ({ status: "ok", fetchedAt: now, message: null, data: source === "finance"
-  ? { spent: scope === "day" ? 1850 : 14200, usual: scope === "day" ? 2300 : 16800, rows: [{ name: "Продукты", amount: -1240, negative: true }, { name: "Такси", amount: -610, negative: true }], budget: { limit: 60000, spent: 41000, left: 19000, pace: 0.8 } }
-  : scope === "day" ? foodDay : { averages: { avg_kcal: 2210, goal_kcal: 2300, avg_protein: 121, goal_protein: 130, avg_fat: 77, avg_carb: 240 }, days: Array.from({ length: 7 }, (_, i) => ({ date: dayKey(i - 9), status: i === 3 ? "missing" : "ok", kcal: 2000 + i * 60 })) } });
+const foodDay = { date: dayKey(-1), status: "ok", kcal: 2140, goal_kcal: 2300, protein: 118, goal_protein: 130, protein_met: false, fat: 74, carb: 231, fiber_g: 24, fiber_estimated: true, goal_fiber_g: 30, produce_g: 310, goal_produce_g: 400, steps: 8420, goal_steps: 10000, over_cause: null, meals: { breakfast: meal(480), lunch: meal(760), snack: meal(180), dinner: meal(720) } };
+const foodWeek = () => {
+  const statuses = ["ok", "ok", "over", "missing", "under", "ok", "ok"];
+  return { from: dayKey(-9), to: dayKey(-3), goal_fiber_g: 30, goal_produce_g: 400, steps: { avg_steps: 9100, goal_steps: 10000, days_with_steps: 7 },
+    averages: { logged_days: 6, avg_kcal: 2210, goal_kcal: 2300, avg_protein: 121, goal_protein: 130, avg_fat: 77, avg_carb: 240, avg_fiber_g: 22, fiber_estimated: false, avg_produce_g: 280 },
+    days: statuses.map((status, i) => ({ ...foodDay, date: dayKey(i - 9), status, kcal: { over: 2950, missing: 0, under: 1700 }[status] ?? 2150 + i * 30, protein_met: i % 2 === 0 })) };
+};
+const spentDays = (values, current) => ["пн", "вт", "ср", "чт", "пт", "сб", "вс"].map((label, i) => ({ label, value: values[i], current: i === current }));
+const spending = (name, amount, category, extra = {}) => ({ name, amount, negative: true, positive: false, category, hint: category, amount_hint: null, amount_hint_tone: "muted", icon: null, ...extra });
+const moneyDay = { spent: 1850, usual: 2300, days: spentDays([2100, 900, 3400, 1200, 0, 2600, 1850], 6), rest_count: 2, rest_amount: 340, rows: [spending("Супермаркет", 1240, "Продукты"), spending("Поездка домой", 610, "Такси")],
+  budget: { mode: "left", label: "Можно ещё", limit: 60000, spent: 41000, left: 19000, pace: 0.8, per_day: 3160 } };
+const moneyWeek = { spent: 14200, usual: 16800, usual_day: 2400, delta_pct: -15, days: spentDays([2100, 900, 3400, 1200, 0, 4750, 1850], 5),
+  rows: [spending("Продукты", 6240, "Продукты", { negative: false, hint: "обычно 5 100", amount_hint: "+1 140", amount_hint_tone: "bad" }), spending("Такси", 1610, "Такси", { negative: false, hint: "обычно 2 400", amount_hint: "−790", amount_hint_tone: "good" })],
+  budget: { mode: "pace", label: "Бюджет месяца", limit: 60000, spent: 51000, left: 9000, pace: 0.8, per_day: null } };
+const section = ({ source, scope }) => ({ status: "ok", fetchedAt: now, message: null, data: source === "finance" ? scope === "day" ? moneyDay : moneyWeek : scope === "day" ? foodDay : foodWeek() });
 const decision = (id, threadId, threadTitle, minutes, questions, extra = {}) => ({ id, threadId, threadTitle, projectId: null, projectName: "", createdAt: now - minutes * 60e3, status: "open", ask: { questions }, answer: null, answeredAt: null, via: null, delivery: "tool", ...extra });
 const decisions = [
   decision("dec_merge", "thr_ask", "Ревью открытых PR", 20, [{ question: "Мержить #418 и #421 сейчас или после релиза?", recommended: 1, why: "сборка уже на проверке, и #421 меняет вход", options: [{ label: "После релиза" }, { label: "Сейчас", detail: "Правки попадут в релиз, проверку придётся начать заново" }, { label: "Только #418", detail: "Он не трогает вход" }] }]),

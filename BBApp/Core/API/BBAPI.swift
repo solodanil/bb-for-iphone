@@ -9,6 +9,12 @@ nonisolated enum APIError: Error, Hashable, Sendable {
     case invalidResponse
 }
 
+/// Плагин отказал и объяснил почему: «Это не выгрузка тренировок из Hevy».
+nonisolated struct PluginRefusal: Error { let message: String }
+
+/// Сервисы, в которые входят со страницы «Сегодня».
+nonisolated enum TodayService: String, Sendable { case finance, pro }
+
 /// Чтение API bb через шлюз. Каждый запрос несёт cookie сессии; отказ один раз лечится продлением.
 final class BBAPI {
     let server: URL
@@ -133,6 +139,23 @@ final class BBAPI {
         let json = try await rpc("today", "promiseDone", ["who": .string(promise.who), "what": .string(promise.what), "done": .bool(done)])
         return Set((json["done"]?.array ?? []).compactMap(\.string))
     }
+
+    /// Забирает сон из P.R.O. сейчас и возвращает, сколько ночей пришло.
+    func syncSleep() async throws -> Int { try await explained("today", "syncSleep", [:])["count"]?.int ?? 0 }
+
+    func importWorkouts(_ csv: String) async throws { _ = try await explained("today", "importHealth", ["kind": "workouts", "text": .string(csv)]) }
+
+    /// Адрес входа в сервис. После входа он вернёт браузер на страницу bb.
+    func connect(_ service: TodayService) async throws -> URL {
+        var origin = URLComponents()
+        (origin.scheme, origin.host, origin.port) = (server.scheme, server.host(), server.port)
+        let json = try await explained("today", "connect", ["service": .string(service.rawValue), "origin": .string(origin.string ?? "")])
+        guard let url = json["url"]?.string.flatMap(URL.init(string:)), url.scheme?.lowercased() == "https" else { throw APIError.invalidResponse }
+        return url
+    }
+
+    /// Аватарка канала из дайджеста.
+    func channelAvatar(_ handle: String) async throws -> Data { try await data("plugins/today/http/avatar", ["channel": handle]) }
 
     func buildBrief(_ scope: TodayBrief.Scope) async throws { _ = try await rpc("today", "build", ["scope": .string(scope.rawValue)]) }
 
@@ -401,6 +424,15 @@ final class BBAPI {
         let json = try await request("POST", "plugins/\(plugin)/rpc/\(method)", body: .json(input), timeout: timeout)
         guard json["ok"]?.bool == true, let result = json["result"] else { throw APIError.invalidResponse }
         return result
+    }
+
+    /// Вызов, в отказе которого важны слова самого плагина.
+    private func explained(_ plugin: String, _ method: String, _ input: JSONValue) async throws -> JSONValue {
+        let data = try await data("plugins/\(plugin)/rpc/\(method)", method: "POST", body: .json(input), timeout: 60, accepts: .failures)
+        guard let json = try? await Self.parse(data) else { throw APIError.invalidResponse }
+        if json["ok"]?.bool == true, let result = json["result"] { return result }
+        guard let message = json["error"]?["message"]?.string else { throw APIError.invalidResponse }
+        throw PluginRefusal(message: message)
     }
 
     func suggestion(thread id: String) async throws -> Suggestion? { Suggestion(try await rpc(Suggestion.plugin, "get", ["threadId": .string(id)])) }

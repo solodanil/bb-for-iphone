@@ -54,12 +54,7 @@ private struct LimitCard: View {
                         Text("\(window.used)%").fontWeight(.medium).foregroundStyle(window.isLow ? BBColor.waiting : BBColor.text)
                     }
                     .font(.bb(.subheadline))
-                    Capsule().fill(BBColor.line).frame(height: 6)
-                        .overlay {
-                            GeometryReader { box in
-                                Capsule().fill(window.isLow ? BBColor.waiting : BBColor.text).frame(width: window.used == 0 ? 0 : max(6, box.size.width * CGFloat(window.used) / 100))
-                            }
-                        }
+                    PageBar(share: Double(window.used) / 100, color: window.isLow ? BBColor.waiting : BBColor.text)
                 }
                 .accessibilityElement(children: .combine)
             }

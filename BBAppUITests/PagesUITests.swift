@@ -13,27 +13,33 @@ final class PagesUITests: GatewayTestCase {
         XCTAssertTrue(app.buttons["Треды"].firstMatch.waitForExistence(timeout: 30))
         app.buttons["Треды"].firstMatch.tap()
 
-        // Сегодня: отметка обещания, подробности сна и неделя.
+        // Сегодня: те же блоки, что в вебе, отметка обещания и неделя.
         try await show("Сегодня")
+        // Период приложение помнит с прошлого раза.
+        XCTAssertTrue(button("Период").waitForExistence(timeout: 20))
+        button("Период").tap()
+        app.buttons["День"].firstMatch.tap()
         XCTAssertTrue(text("Созвон по макетам").waitForExistence(timeout: 20))
-        XCTAssertTrue(button("Деньги").waitForExistence(timeout: 20))
+        XCTAssertTrue(text("Деньги вчера").waitForExistence(timeout: 20))
         try await pause()
         shot("60-today")
         button("Отправить смету").tap()
         try await expect("Отправить смету подрядчику")
-        app.swipeUp()
-        try await pause()
-        shot("61-today-below")
-        button("Сон").tap()
-        XCTAssertTrue(text("Глубокий").waitForExistence(timeout: 10))
-        try await pause()
-        shot("62-sleep")
-        back()
+        for (part, name) in [("глубокий", "61-today-sleep"), ("Овощи и фрукты", "61a-today-food"), ("Можно ещё", "61b-today-money"), ("Впереди", "61c-today-ahead"), ("Тёмная тема настроек", "61d-today-pulls"), ("спросила, где фото", "62-today-drafts")] {
+            scroll(to: part)
+            try await pause()
+            shot(name)
+        }
         button("Период").tap()
         app.buttons["Неделя"].tap()
         XCTAssertTrue(text("Неделя вышла ровной").waitForExistence(timeout: 20))
         try await pause()
         shot("63-week")
+        for (part, name) in [("в среднем, отбой", "63a-week-sleep"), ("Калории по дням", "63b-week-kcal"), ("Бюджет месяца", "63c-week-money")] {
+            scroll(to: part)
+            try await pause()
+            shot(name)
+        }
         button("Период").tap()
         app.buttons["День"].tap()
         list()
@@ -145,11 +151,18 @@ final class PagesUITests: GatewayTestCase {
 
     @MainActor private func list() { app.buttons["Треды"].firstMatch.tap() }
 
+    /// Короткими шагами и без разгона: обычный свайп перелетает нужную строку.
+    @MainActor private func scroll(to part: String) {
+        for _ in 0..<20 where !text(part).isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)), withVelocity: .default, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(text(part).isHittable, part)
+    }
+
     @MainActor private func swipeBack() {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
     }
-
-    @MainActor private func back() { app.navigationBars.buttons.firstMatch.tap() }
 
     @MainActor private func button(_ title: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch

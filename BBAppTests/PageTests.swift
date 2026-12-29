@@ -43,7 +43,9 @@ struct TodayBriefTests {
         "brief": ["texts": ["lead": "Тихий день"], "plan": [["icon": "x", "title": "Ужин", "hint": "ехать 40 минут", "start": "19:30"], ["icon": "x", "title": "Почта", "hint": "", "start": "09:00", "end": "11:00"], ["icon": "x", "title": "Весь день", "hint": ""]],
                   "promises": [["who": "Подрядчик", "what": "Отправить  смету", "late": true], ["who": "подрядчик", "what": "отправить смету", "late": false]], "ahead": []],
         "done": ["подрядчик|отправить смету"], "build": ["running": false], "morningHour": 7,
-        "channels": ["items": [["title": "Новость", "channel": "Канал", "why": "", "link": "javascript:alert(1)"]]],
+        "channels": ["date": "2026-12-26", "items": [["title": "Новость", "channel": "Канал", "why": "", "link": "javascript:alert(1)"], ["title": "Пост", "channel": "Канал", "why": "", "link": "https://t.me/channel_name/12"]]],
+        "drafts": [["name": "Маша", "why": "спросила про дачу", "link": "tg://user?id=1"], ["name": "Чат", "why": "", "link": "file:///etc/passwd"]],
+        "pulls": ["older": 2, "items": [["repo": "demo/app", "number": 41, "title": "Экран", "url": "https://example.com/41", "draft": false, "updatedAt": "2026-12-26T07:00:00Z", "checks": "ok", "conflict": true]]],
         "nights": [["date": "2026-12-26", "start": "2026-12-26T01:10", "end": "2026-12-26T08:50", "minutes": 460, "stages": ["deep": 80, "rem": 100, "light": 280]]],
         "workouts": [["start": "2026-12-25T12:00", "minutes": 52, "title": "Ноги", "sets": 9, "volume": 1000, "exercises": [["name": "Присед", "sets": 3, "best": "60 кг × 8"]]]],
     ])
@@ -51,9 +53,25 @@ struct TodayBriefTests {
     @Test func planGoesByTime() {
         #expect(brief.plan.map(\.title) == ["Весь день", "Почта", "Ужин"])
         #expect(brief.plan[1].time == "9:00")
-        #expect(brief.plan[1].note == "До 11:00")
-        #expect(brief.plan[2].note == "Ехать 40 минут")
-        #expect(brief.plan[0].note == nil)
+        let plan = DayPlan(brief.plan)
+        #expect(plan.allDay.map(\.title) == ["Весь день"])
+        #expect(plan.start == 480)
+        #expect(plan.note(of: plan.events[0], at: 600) == "Идёт сейчас, до 11:00")
+        #expect(plan.note(of: plan.events[0], at: 700) == "До 11:00")
+        #expect(plan.note(of: plan.events[1], at: 600) == "Через 9 ч 30 мин, ехать 40 минут")
+        #expect(plan.note(of: plan.events[1], at: 1300) == "Ехать 40 минут")
+    }
+
+    @Test func crossingEventsTakeLanes() {
+        let events: JSONValue = [["icon": "work", "title": "А", "start": "07:30", "end": "10:00"], ["icon": "call", "title": "Б", "start": "09:00", "end": "09:30"],
+                                 ["icon": "?", "title": "В", "start": "09:30"], ["icon": "travel", "title": "Поезд", "start": "23:30", "end": "01:00"]]
+        let plan = DayPlan(TodayBrief(["brief": ["plan": events]]).plan)
+        #expect(plan.events.map(\.lane) == [0, 1, 1, 0])
+        #expect(plan.lanes == 2)
+        #expect(plan.start == 420)
+        #expect(plan.events[2].to == 630, "без конца считаем час")
+        #expect(plan.events[3].to == 1440, "за полночь шкала не идёт")
+        #expect(plan.events.map(\.item.kind) == [.work, .call, .event, .travel])
     }
 
     @Test func promisesKeepPluginKeys() {
@@ -61,24 +79,109 @@ struct TodayBriefTests {
         #expect(brief.done.contains(brief.promises[0].id))
     }
 
-    @Test func onlyWebLinksOpen() { #expect(brief.posts.first?.link == nil) }
+    @Test func onlyKnownLinksOpen() {
+        #expect(brief.posts.first?.link == nil)
+        #expect(brief.posts.map(\.handle) == [nil, "channel_name"])
+        #expect(brief.drafts.map { $0.link?.scheme } == ["tg", nil])
+    }
 
-    @Test func factsOfYesterday() {
-        let sections: [TodaySection.Source: TodaySection] = [
-            .food: TodaySection(["status": "ok", "data": ["status": "ok", "kcal": 2140, "goal_kcal": 2300, "protein": 120, "goal_protein": 130, "meals": ["lunch": ["kcal": 900]]]]),
-            .finance: TodaySection(["status": "needs_login", "data": .null]),
-        ]
-        let facts = brief.facts(.day, sections: sections, today: noon, calendar)
-        #expect(facts.map(\.title) == ["Сон", "Тренировка", "Еда", "Деньги"])
-        #expect(facts.map(\.value) == ["7 ч 40 мин", "52 минуты", "2\u{A0}140 ккал", "Нужен вход в bb"])
-        #expect(facts[0].groups.first?.lines.map(\.value) == ["01:10", "08:50"])
-        #expect(facts[2].groups.first?.lines.first?.value == "2\u{A0}140 из 2\u{A0}300 ккал")
-        #expect(!facts[3].isOpenable)
+    @Test func pullsSayWhatBlocksThem() {
+        #expect(brief.pulls.first?.note == "app #41, конфликт с основной веткой")
+        #expect(brief.olderPulls == 2)
+    }
+
+    private func night(_ day: String, from: String, to: String, _ minutes: Int) -> JSONValue {
+        ["date": .string(day), "start": .string(from), "end": .string(to), "minutes": .int(minutes)]
+    }
+
+    @Test func sleepOfTheNight() throws {
+        let report = try #require(SleepReport(day: "2026-12-26", brief.nights, calendar))
+        #expect(report.title == "Сон")
+        #expect(report.value == "7 ч 40 мин")
+        #expect(report.caption == "01:10–08:50", "обычного сна по одной ночи не знаем")
+        #expect(report.bars.map(\.day).first == "2026-12-20")
+        #expect(report.bars.last?.isStrong == true)
+        #expect(report.stages.map(\.title) == ["глубокий", "быстрый", "лёгкий"])
+        #expect(report.scale.from == 60 && report.scale.to == 540)
+        #expect(SleepReport(day: "2026-12-27", brief.nights, calendar)?.title == "Сон вчера")
+        #expect(SleepReport(day: "2026-12-28", brief.nights, calendar) == nil)
+    }
+
+    @Test func sleepOfTheWeek() throws {
+        let nights = TodayBrief(["nights": [night("2026-12-21", from: "2026-12-20T23:30", to: "2026-12-21T07:30", 470), night("2026-12-22", from: "2026-12-22T00:30", to: "2026-12-22T07:00", 380)]]).nights
+        #expect(nights.map(\.from) == [-30, 30], "отбой до полуночи отрицательный")
+        let week = TodayBrief.week(of: noon.addingTimeInterval(86400), calendar)
+        let report = try #require(SleepReport(week: week, nights))
+        #expect(report.value == "7 ч 5 мин")
+        #expect(report.caption == "в среднем, отбой около 00:00, цель выполнена 1 из 2")
+        #expect(report.aside == "записано 2 из 7")
+        #expect(report.scale.from == -60)
+    }
+
+    @Test func workouts() throws {
+        let report = try #require(WorkoutReport(day: "2026-12-26", brief.workouts, calendar))
+        #expect(report.title == "Тренировка вчера")
+        #expect(report.value == "1\u{A0}000 кг")
+        #expect(report.caption == "9 подходов за 52 мин")
+        #expect(WorkoutReport(day: "2026-12-27", brief.workouts, calendar) == nil)
+        let month = try #require(WorkoutMonth(week: TodayBrief.week(of: noon.addingTimeInterval(86400), calendar), brief.workouts, calendar))
+        #expect(month.title == "Тренировки, декабрь")
+        #expect(month.count == 1 && month.weekCount == 1)
+        #expect(month.trained == [25])
+        #expect(month.cells.count == 32 && month.cells[1] == 1, "1 декабря 2026 — вторник")
     }
 
     @Test func weekIsLastFullOne() {
         #expect(TodayBrief.week(of: noon, calendar).first == "2026-12-14")
         #expect(TodayBrief.week(of: noon.addingTimeInterval(86400), calendar) == ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"])
+    }
+}
+
+struct TodayReportTests {
+    private let day: [String: JSONValue] = ["date": "2026-12-25", "status": "ok", "kcal": 2140, "goal_kcal": 2300, "protein": 132, "goal_protein": 130, "protein_met": true, "fat": 74, "carb": 231,
+                                            "fiber_g": 24, "goal_fiber_g": 30, "produce_g": 200, "goal_produce_g": 400, "steps": 0, "goal_steps": 10000]
+
+    private func food(_ extra: [String: JSONValue] = [:]) -> FoodDay { FoodDay(.object(day.merging(extra) { $1 })) }
+
+    @Test func foodInGoal() {
+        #expect(food().summary == "Калории в цели, белок добран.")
+        #expect(food().footnote == "Жиры 74 г, углеводы 231 г")
+        #expect(food().extras.food.map(\.goal) == ["из 30 г", "из 400 г"])
+        #expect(food().extras.walk == nil, "без шагов строку не показываем")
+    }
+
+    @Test func foodOverGoal() {
+        let over = food(["status": "over", "kcal": 3000, "over_cause": ["meal": "dinner", "meal_kcal": 1400, "meal_goal_kcal": 600, "week_avg_kcal": 2350, "week_in_corridor": true,
+                                                                              "top_items": [["name": "Пицца", "kcal": 900, "grams": 350, "unit": "g"]]]])
+        #expect(over.cause?.items.first?.amount == "350 г")
+        #expect(over.footnote == "Неделя пока в коридоре: в среднем 2\u{A0}350 ккал")
+    }
+
+    @Test func foodBarelyLogged() {
+        #expect(food(["status": "partial", "kcal": 300]).isBarelyLogged)
+        #expect(!food(["status": "partial", "kcal": 1200]).isBarelyLogged)
+        #expect(food(["status": "missing"]).summary == nil)
+    }
+
+    @Test func foodWeek() {
+        let week = FoodWeek(["days": [.object(day), .object(day.merging(["status": "over", "protein_met": false]) { $1 }), .object(day.merging(["status": "missing"]) { $1 })],
+                             "averages": ["logged_days": 2, "avg_kcal": 2450, "goal_kcal": 2300, "avg_fat": 70, "avg_carb": 200], "steps": ["days_with_steps": 1]])
+        #expect(week.summary == "Сверх цели 1 день, белок добран в 1 из 2.")
+        #expect(week.isOver)
+        #expect(week.footnote == "По 2 дням из 3: жиры 70 г, углеводы 200 г")
+        #expect(week.scale == 3000)
+    }
+
+    @Test func moneyOfTheDay() throws {
+        let money = try #require(MoneyReport(["spent": 6865, "usual": .double(1571.5), "days": [["label": "вт", "value": 100, "current": true]], "rest_count": 2, "rest_amount": 300,
+                                              "rows": [["name": "Наушники", "amount": 5500, "negative": true, "category": "Маркетплейсы"], ["name": "Возврат", "amount": 10, "positive": true, "icon": "income"]],
+                                              "budget": ["mode": "left", "label": "Можно ещё", "spent": 800, "limit": 1000, "left": 200, "pace": .double(0.9), "per_day": 50]], .day))
+        #expect(money.rows.map(\.value) == ["−5\u{A0}500\u{A0}₽", "+10\u{A0}₽"])
+        #expect(money.rows.map(\.icon) == ["glyph-package", "ui-arrow-down"])
+        #expect(money.rest == "Ещё 2 операции на 300\u{A0}₽")
+        #expect(money.summary == "День дороже обычного, бюджет идёт не быстрее месяца.")
+        #expect(money.budget?.progress == "80% при 90% месяца")
+        #expect(MoneyReport([:], .day) == nil)
     }
 }
 
