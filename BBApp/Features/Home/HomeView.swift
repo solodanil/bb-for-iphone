@@ -72,7 +72,8 @@ struct HomeView: View {
             if isEmpty { model.newThreadProject.reset() }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Composer(key: AppModel.newThreadDraft, placeholder: isWriting ? "Что делаем?" : "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating, send: send)
+            Composer(key: AppModel.newThreadDraft, placeholder: isWriting ? "Что делаем?" : "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating,
+                     place: .project(model.newThreadProject.selected), send: send)
                 .fade(.bottom)
         }
         .background(BBColor.background)

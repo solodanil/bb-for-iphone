@@ -34,6 +34,8 @@ final class AppModel {
     /// Выбранные снимки, файлы которых ещё готовятся.
     private(set) var pendingPhotos: [String: [PendingPhoto]] = [:]
     private(set) var isCreating = false
+    /// Выбор модели под кнопкой «Отправить».
+    private(set) var models: ModelStore!
     /// «Сегодня», «Решения», «Задачи», «Расход» и «Виджеты».
     private(set) var pages: PagesModel!
     /// Код и вызовы карточек, которые агент вставляет в ответы.
@@ -93,6 +95,16 @@ final class AppModel {
             warm: { [weak self] in try await self?.requireAPI().warmDetection() },
             detect: { [weak self] in try await self?.requireAPI().detectProject($0) ?? .unclear }
         ))
+        models = ModelStore(source: .init(
+            current: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await requireAPI().execution(at: $0)
+            },
+            catalog: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await requireAPI().models(of: $1, at: $0)
+            }
+        ))
         homeQuestions = HomeQuestions(source: .init(
             load: { [weak self] in
                 guard let self else { throw APIError.signedOut }
@@ -114,7 +126,12 @@ final class AppModel {
         errands = ErrandBook(stored: UserDefaults.standard.string(forKey: Self.errandsKey))
         outbox = Outbox(source: .init(
             upload: { [weak self] in try await self?.upload($0, thread: $1.threadId) ?? .null },
-            send: { [weak self] in try await self?.requireAPI().send($0) ?? .queued },
+            send: { [weak self] message in
+                guard let self else { return .queued }
+                let result = try await requireAPI().send(message)
+                if message.pick != nil, case .sent = result { Task { await self.models.sent(inThread: message.threadId) } }
+                return result
+            },
             isDelivered: { [weak self] in try await self?.isDelivered($0) ?? false },
             save: { await cache.save(outbox: $0) },
             queueChanged: { [weak self] in self?.refreshQueue($0) }
@@ -221,6 +238,7 @@ final class AppModel {
         mentions.clear()
         tasksAskedAt = .distantPast
         newThreadProject.reset()
+        models.clear()
         NewProjectMemory().clear()
         threads = []
         projects = []
@@ -359,7 +377,7 @@ final class AppModel {
     func send(_ text: String, steers: Bool = false) {
         guard let timeline else { return }
         outbox.send(text, attachments: draftAttachments.removeValue(forKey: timeline.threadId) ?? [], steers: steers,
-                    to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
+                    pick: steers ? nil : models.pick(forThread: timeline.threadId), to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
         setDraft("", for: timeline.threadId)
     }
 
@@ -371,6 +389,7 @@ final class AppModel {
         let project = await newThreadProject.settled(for: text)
         do {
             let attachments = try await uploadDrafts(to: project)
+            let pick = try await models.pick(forProject: project)
             var created: ThreadSummary?
             if let lost = lostCreation, lost.project == project, lost.text == text {
                 for thread in try await api.threads() where !lost.known.contains(thread.id) && thread.projectId == project && thread.createdAt > lost.at.addingTimeInterval(-300) {
@@ -379,8 +398,9 @@ final class AppModel {
             } else {
                 lostCreation = (project, text, .now, Set(threads.map(\.id)))
             }
-            let thread: ThreadSummary = if let created { created } else { try await api.createThread(project: project, text: text, attachments: attachments) }
+            let thread: ThreadSummary = if let created { created } else { try await api.createThread(project: project, text: text, attachments: attachments, pick: pick) }
             lostCreation = nil
+            models.created()
             newThreadProject.sent()
             errands.send(text, from: pages.brief(at: .now)?.errands ?? [], day: Ru.key(.now))
             saveErrands()

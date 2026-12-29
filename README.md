@@ -19,6 +19,8 @@ It is an unofficial client, not made or endorsed by the bb team. The app's inter
 
 It also has Home Screen and Lock Screen widgets, voice dictation, photo and file attachments, and notifications you can reply to without opening the app.
 
+Hold the Send button to choose the agent, model, effort and access for a message.
+
 ## Get started
 
 You need Xcode 27.1, an iPhone with iOS 26 or later, and bb with remote access through [getbb.app](https://getbb.app). Tested with bb 0.52; other Xcode versions have not been tried.

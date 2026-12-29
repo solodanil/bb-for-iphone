@@ -21,6 +21,8 @@ struct Composer: View {
     var takeSuggestion: () -> Bool = { false }
     /// Вместо нового сообщения в поле правят старое.
     var editing: MessageEdit?
+    /// Чью модель выбирают удержанием «Отправить». Без неё удержания нет.
+    var place: ModelStore.Place?
     let send: () -> Void
     var stop: () -> Void = {}
     var sendNow: (QueuedMessage) -> Void = { _ in }
@@ -44,6 +46,10 @@ struct Composer: View {
     @State private var wasExpanded = false
     /// Насколько палец дотянул подсказку до вставки.
     @State private var pull: CGFloat = 0
+    @State private var modelStage = ModelStage()
+    /// Низ поля на экране: от него панель считает место.
+    @State private var bottom: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Picker { case photos, files, camera }
 
@@ -125,6 +131,16 @@ struct Composer: View {
         .sensoryFeedback(.impact(weight: .medium), trigger: stage.isOpen) { _, isOpen in isOpen }
         .sensoryFeedback(.selection, trigger: stage.aimed) { _, aimed in aimed != nil }
         .sensoryFeedback(.impact(weight: .light), trigger: stage.inFlight.count) { $1 > $0 }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { bottom = $0 }
+        // Поверх обрезанного поля: панель выходит за его края.
+        .overlay(alignment: .bottomTrailing) { modelPanel }
+        .sensoryFeedback(.impact(weight: .medium), trigger: modelStage.isOpen) { _, isOpen in isOpen }
+        .sensoryFeedback(.selection, trigger: modelStage.aimed) { _, aimed in aimed != nil }
+        .onChange(of: text) { modelStage.close() }
+        .onChange(of: isCovered) { modelStage.close() }
+        .onChange(of: canChoose) { if !canChoose { modelStage.close() } }
+        // К удержанию список моделей уже готов.
+        .task(id: canChoose ? place : nil) { if canChoose, let place { await model.models.load(place) } }
         .onChange(of: needsExpansion, initial: true) { wasExpanded = needsExpansion }
         .photosPicker(isPresented: shows(.photos), selection: $photos, maxSelectionCount: Self.maxPhotos, matching: .images)
         .onChange(of: photos) { _, items in
@@ -184,6 +200,61 @@ struct Composer: View {
         let ghost: String?
         let rows: [String]
         let editing: MessageEdit?
+    }
+
+    // MARK: Модель
+
+    private var canChoose: Bool { place != nil && editing == nil && canSend && !isSending }
+
+    @ViewBuilder private var modelPanel: some View {
+        if modelStage.isOpen, let place {
+            // Касание мимо закрывает, как у системного меню.
+            Color.clear
+                .contentShape(.rect)
+                .frame(width: 2400, height: 4000)
+                .onTapGesture { modelStage.close() }
+                .accessibilityHidden(true)
+                .frame(width: 0, height: 0)
+            ModelPanel(store: model.models, place: place, stage: modelStage, room: bottom - Self.panelGap - Self.topInset - 8)
+                .offset(y: -Self.panelGap)
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.4, anchor: UnitPoint(x: 0.92, y: 1)).combined(with: .opacity))
+        }
+    }
+
+    /// От низа поля до панели: ряд кнопок и просвет.
+    private static let panelGap: CGFloat = 54
+
+    private static var topInset: CGFloat {
+        UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.top ?? 0
+    }
+
+    /// Нажать — отправить, удержать — выбрать модель.
+    @ViewBuilder private var sendButton: some View {
+        let title = isWorking ? "Отправить в очередь" : "Отправить"
+        if canChoose {
+            circleLabel("ui-up")
+                .scaleEffect(modelStage.isOpen ? 1.08 : 1)
+                .onTapGesture(perform: submit)
+                .gesture(SendHold(began: modelStage.open, moved: modelStage.aim, ended: modelStage.release))
+                .accessibilityElement()
+                .accessibilityLabel(title)
+                .accessibilityValue(modelName)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(.default, submit)
+                .accessibilityAction(named: "Выбрать модель", modelStage.open)
+        } else {
+            circle("ui-up", title: title, action: send)
+        }
+    }
+
+    private var modelName: String {
+        guard let place, let now = model.models.execution(at: place) else { return "" }
+        return model.models.catalog(at: place)?.model(now.model)?.name ?? now.model
+    }
+
+    private func submit() {
+        modelStage.close()
+        send()
     }
 
     // MARK: Текст
@@ -395,7 +466,7 @@ struct Composer: View {
                 if let editing {
                     circle(editing.queuedId == nil ? "ui-up" : "glyph-check", title: editing.queuedId == nil ? "Отправить заново" : "Сохранить", action: send)
                 } else {
-                    circle("ui-up", title: isWorking ? "Отправить в очередь" : "Отправить", action: send)
+                    sendButton
                 }
             } else if hasContent {
                 circle("ui-up", title: "Фото готовится", action: {}).opacity(0.35).disabled(true)
@@ -406,15 +477,17 @@ struct Composer: View {
     }
 
     private func circle(_ icon: String, title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Icon(icon, size: icon == "ui-up" ? 22 : 24)
-                .foregroundStyle(BBColor.background)
-                .frame(width: 34, height: 34)
-                .background(BBColor.text, in: .circle)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        Button(action: action) { circleLabel(icon) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+    }
+
+    private func circleLabel(_ icon: String) -> some View {
+        Icon(icon, size: icon == "ui-up" ? 22 : 24)
+            .foregroundStyle(BBColor.background)
+            .frame(width: 34, height: 34)
+            .background(BBColor.text, in: .circle)
+            .contentShape(.circle)
     }
 
     private func queued(_ message: QueuedMessage) -> some View {

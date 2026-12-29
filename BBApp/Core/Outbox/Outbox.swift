@@ -17,6 +17,8 @@ nonisolated struct OutgoingMessage: Hashable, Identifiable, Sendable {
     var attachments: [Attachment] = []
     /// Поправка к отклонённому действию: агент должен увидеть её сразу, а не после хода.
     var steers = false
+    /// Модель и прочее, если их поменяли перед отправкой.
+    var pick: ModelPick?
     /// Что было в ленте при отправке: такое же сообщение позже этой точки и есть наше.
     let afterSequence: Int
     let createdAt: Date
@@ -24,12 +26,13 @@ nonisolated struct OutgoingMessage: Hashable, Identifiable, Sendable {
     var state = State.sending
 
     init(id: String = UUID().uuidString, threadId: String, text: String, attachments: [Attachment] = [], steers: Bool = false,
-         afterSequence: Int, createdAt: Date = .now) {
+         pick: ModelPick? = nil, afterSequence: Int, createdAt: Date = .now) {
         self.id = id
         self.threadId = threadId
         self.text = text
         self.attachments = attachments
         self.steers = steers
+        self.pick = pick
         self.afterSequence = afterSequence
         self.createdAt = createdAt
     }
@@ -38,7 +41,7 @@ nonisolated struct OutgoingMessage: Hashable, Identifiable, Sendable {
         guard let id = raw["id"]?.string, let thread = raw["threadId"]?.string, let text = raw["text"]?.string,
               let sequence = raw["afterSequence"]?.int, let created = raw["createdAt"]?.date else { return nil }
         self.init(id: id, threadId: thread, text: text, attachments: (raw["attachments"]?.array ?? []).compactMap(Attachment.init),
-                  steers: raw["steers"]?.bool ?? false, afterSequence: sequence, createdAt: created)
+                  steers: raw["steers"]?.bool ?? false, pick: raw["pick"].flatMap(ModelPick.init), afterSequence: sequence, createdAt: created)
         firstAttemptAt = raw["firstAttemptAt"]?.date
         if let sequence = raw["accepted"]?.int { state = .accepted(sequence: sequence) }
         if let reason = raw["failed"]?.string { state = .failed(reason) }
@@ -47,6 +50,7 @@ nonisolated struct OutgoingMessage: Hashable, Identifiable, Sendable {
     var json: JSONValue {
         var object: [String: JSONValue] = ["id": .string(id), "threadId": .string(threadId), "text": .string(text), "steers": .bool(steers),
                                            "attachments": .array(attachments.map(\.json)), "afterSequence": .int(afterSequence), "createdAt": Self.milliseconds(createdAt)]
+        if let pick { object["pick"] = .object(pick.fields) }
         if let firstAttemptAt { object["firstAttemptAt"] = Self.milliseconds(firstAttemptAt) }
         switch state {
         case .sending: break
@@ -101,8 +105,8 @@ final class Outbox {
         for thread in Set(messages.map(\.threadId)) { pump(thread) }
     }
 
-    func send(_ text: String, attachments: [Attachment] = [], steers: Bool = false, to thread: String, afterSequence: Int) {
-        messages.append(OutgoingMessage(threadId: thread, text: text, attachments: attachments, steers: steers, afterSequence: afterSequence))
+    func send(_ text: String, attachments: [Attachment] = [], steers: Bool = false, pick: ModelPick? = nil, to thread: String, afterSequence: Int) {
+        messages.append(OutgoingMessage(threadId: thread, text: text, attachments: attachments, steers: steers, pick: pick, afterSequence: afterSequence))
         pump(thread)
     }
 

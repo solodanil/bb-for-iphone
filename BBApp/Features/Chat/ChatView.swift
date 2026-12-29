@@ -445,7 +445,7 @@ struct ChatView: View {
             }
             composer(proxy)
         }
-        // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ. Меню прикрепления её накрывает.
+        // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ. Меню прикрепления и панель модели её накрывают.
         .background(alignment: .top) {
             if showsDown {
                 GlassIconButton(title: "Вниз", icon: "ui-arrow-down") {
@@ -467,8 +467,14 @@ struct ChatView: View {
                         text: $text, isFocused: $isFocused, queue: queue, isWorking: isWorking && !isEditing, isSending: isBusy,
                         allowsFiles: !isEditing && !isAnswering && !isBlocked, allowsText: !isSaving && (isEditing || !isBlocked),
                         suggestion: canSuggest ? model.suggestions?.current?.text : nil, takeSuggestion: takeSuggestion, editing: editing,
-                        send: { send(proxy) }, stop: { if let thread = model.openThread { model.stop(thread) } },
+                        place: isEditing ? nil : modelPlace, send: { send(proxy) }, stop: { if let thread = model.openThread { model.stop(thread) } },
                         sendNow: model.sendNow, delete: model.deleteQueued, edit: startEditing, cancelEditing: stopEditing)
+    }
+
+    /// Ответ на вопрос агента идёт в тот же ход: модель ему не выбирают.
+    private var modelPlace: ModelStore.Place? {
+        guard question == nil, let thread = model.openThread, let agent = thread.providerId else { return nil }
+        return .thread(thread.id, agent: agent, environment: thread.raw["environmentId"]?.string)
     }
 
     // MARK: Правка

@@ -50,7 +50,8 @@ struct OldHomeView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
                 if isWriting { ProjectButton { isPicking = true } }
-                Composer(key: AppModel.newThreadDraft, placeholder: "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating, send: send)
+                Composer(key: AppModel.newThreadDraft, placeholder: "Новый тред", text: $text, isFocused: $isFocused, isSending: model.isCreating,
+                     place: .project(model.newThreadProject.selected), send: send)
             }
         }
         .background(BBColor.background)
