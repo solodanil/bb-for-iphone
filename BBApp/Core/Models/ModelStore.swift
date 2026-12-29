@@ -25,7 +25,7 @@ final class ModelStore {
         let agent: String
     }
 
-    /// Проект нового треда может смениться, пока пишут, а выбранная модель остаётся. Поэтому у нового треда выбор один.
+    /// bb помнит модель каждого проекта отдельно, а человек ждёт свою последнюю в любом. Поэтому у нового треда выбор один на все проекты.
     private enum Owner: Hashable { case newThread, thread(String) }
 
     private var picks: [Owner: ModelPick] = [:]
@@ -34,11 +34,25 @@ final class ModelStore {
     private var bases: [Place: Execution] = [:]
     private var catalogs: [Shelf: ModelCatalog] = [:]
     @ObservationIgnored private let source: Source
+    @ObservationIgnored private let memory: ModelMemory
 
-    init(source: Source) { self.source = source }
+    init(source: Source, memory: ModelMemory = ModelMemory()) {
+        self.source = source
+        self.memory = memory
+        picks[.newThread] = memory.pick
+    }
 
-    func execution(at place: Place) -> Execution? {
-        bases[place].map { base in picks[Self.owner(place)]?.applied(to: base) ?? base }
+    func execution(at place: Place) -> Execution? { bases[place].map { resolve($0, at: place) } }
+
+    private func resolve(_ base: Execution, at place: Place) -> Execution {
+        guard let pick = picks[Self.owner(place)] else { return base }
+        let next = pick.applied(to: base)
+        // Проект может жить на машине, где выбранной модели нет.
+        if case .project = place, next.agent != base.agent || next.model != base.model,
+           let catalog = catalogs[Shelf(place: place, agent: next.agent)], catalog.model(next.model) == nil {
+            return ModelPick(access: pick.access).applied(to: base)
+        }
+        return next
     }
 
     func catalog(at place: Place) -> ModelCatalog? { execution(at: place).flatMap { catalogs[Shelf(place: place, agent: $0.agent)] } }
@@ -48,8 +62,11 @@ final class ModelStore {
             let base = try await source.current(place)
             bases[place] = base
             settle(place)
-            let agent = execution(at: place)?.agent ?? base.agent
-            catalogs[Shelf(place: place, agent: agent)] = try await source.catalog(place, agent)
+            let agent = resolve(base, at: place).agent
+            catalogs[Shelf(place: place, agent: agent)] = try await catalog(of: agent, at: place, base)
+            // Выбранного агента здесь нет, работать будет обычный.
+            let next = resolve(base, at: place).agent
+            if next != agent { catalogs[Shelf(place: place, agent: next)] = try await source.catalog(place, next) }
             errors[place] = nil
         } catch is CancellationError {
         } catch {
@@ -57,20 +74,23 @@ final class ModelStore {
         }
     }
 
+    private func catalog(of agent: String, at place: Place, _ base: Execution) async throws -> ModelCatalog {
+        // Отказ сервера про чужого для проекта агента значит, что его здесь нет. Обрыв связи ничего не значит.
+        do { return try await source.catalog(place, agent) } catch APIError.http where agent != base.agent { return ModelCatalog(.null) }
+    }
+
     // MARK: Выбор
 
     func pick(model: AgentModel, at place: Place) {
         change(place) { pick, now in
-            pick.agent = now.agent
             pick.model = model.id
-            // Усилие записываем и прежнее: у нового треда ещё может смениться проект, а с ним и обычные значения.
             pick.effort = model.effort(keeping: now.effort)
             if !model.allows(tier: now.tier) { pick.tier = Execution.standard }
         }
     }
 
     func pick(effort: String, at place: Place) { change(place) { pick, _ in pick.effort = effort } }
-    func pick(access: String, at place: Place) { change(place) { pick, _ in pick.access = access } }
+    func pick(access: String, at place: Place) { change(place, pinsModel: false) { pick, _ in pick.access = access } }
     func toggleFast(at place: Place) { change(place) { pick, now in pick.tier = now.tier == Execution.fast ? Execution.standard : Execution.fast } }
 
     /// Другой агент начинает со своей обычной модели. Возврат к прежнему возвращает и её.
@@ -89,7 +109,9 @@ final class ModelStore {
                 let access = catalog.access(of: agent)
                 var next = agent == base.agent ? base : Execution(agent: agent, model: model.id, effort: model.defaultEffort ?? now.effort)
                 next.access = access.isEmpty || access.contains(now.access) ? now.access : access[0]
-                put(ModelPick(next), at: place, base)
+                var pick = ModelPick(next)
+                if next.access == base.access { pick.access = nil }
+                put(pick, at: place, base)
                 return
             }
             failure = catalog.failure ?? "У агента нет моделей"
@@ -104,15 +126,24 @@ final class ModelStore {
         if trials[place]?.error != nil { trials[place] = nil }
     }
 
-    private func change(_ place: Place, _ edit: (inout ModelPick, Execution) -> Void) {
+    private func change(_ place: Place, pinsModel: Bool = true, _ edit: (inout ModelPick, Execution) -> Void) {
         guard let base = bases[place], let now = execution(at: place) else { return }
         var pick = picks[Self.owner(place)] ?? ModelPick()
+        // В другом проекте обычная модель другая, и одно усилие к ней могло бы не подойти: запоминаем весь набор.
+        if pinsModel, case .project = place { pick = ModelPick(agent: now.agent, model: now.model, effort: now.effort, tier: now.tier, access: pick.access) }
         edit(&pick, now)
         put(pick, at: place, base)
     }
 
     private func put(_ pick: ModelPick, at place: Place, _ base: Execution) {
-        picks[Self.owner(place)] = pick.applied(to: base) == base ? nil : pick
+        guard case .project = place else { return picks[Self.owner(place)] = pick.applied(to: base) == base ? nil : pick }
+        // Совпадает с обычным только в этом проекте, поэтому помним и такой выбор.
+        remember(pick)
+    }
+
+    private func remember(_ pick: ModelPick?) {
+        picks[.newThread] = pick == ModelPick() ? nil : pick
+        memory.save(picks[.newThread])
     }
 
     // MARK: Отправка
@@ -125,7 +156,9 @@ final class ModelStore {
         guard let pick = picks[.newThread] else { return nil }
         let place = Place.project(id)
         let base = if let known = bases[place] { known } else { try await source.current(place) }
-        return ModelPick(pick.applied(to: base))
+        let agent = pick.applied(to: base).agent
+        if catalogs[Shelf(place: place, agent: agent)] == nil { catalogs[Shelf(place: place, agent: agent)] = try await catalog(of: agent, at: place, base) }
+        return ModelPick(resolve(base, at: place))
     }
 
     /// Сообщение дошло: выбранное теперь обычное для этого треда.
@@ -133,15 +166,19 @@ final class ModelStore {
         for place in Array(bases.keys) where Self.owner(place) == .thread(id) { await load(place) }
     }
 
-    /// Тред создан. Проект запомнил выбор, поэтому прежние обычные значения устарели.
+    /// Тред создан. Модель остаётся и на следующий, а доступ дальше помнит сам проект: полный в одном не должен открыться во всех.
+    /// Прежние обычные значения проекта устарели.
     func created() {
-        picks[.newThread] = nil
+        var pick = picks[.newThread]
+        pick?.access = nil
+        remember(pick)
         trials = [:]
         for place in Array(bases.keys) where Self.owner(place) == .newThread { bases[place] = nil }
     }
 
     func clear() {
         picks = [:]
+        memory.save(nil)
         trials = [:]
         errors = [:]
         bases = [:]
@@ -158,5 +195,22 @@ final class ModelStore {
         case .project: .newThread
         case .thread(let id, _, _): .thread(id)
         }
+    }
+}
+
+/// Последняя модель, выбранная для нового треда. Доступ здесь не хранится.
+struct ModelMemory {
+    private static let key = "new-thread-model"
+    var store = UserDefaults.standard
+
+    var pick: ModelPick? {
+        (store.dictionary(forKey: Self.key) as? [String: String]).flatMap { ModelPick(.object($0.mapValues(JSONValue.string))) }
+    }
+
+    func save(_ pick: ModelPick?) {
+        var pick = pick
+        pick?.access = nil
+        guard let fields = pick?.fields.compactMapValues(\.string), !fields.isEmpty else { return store.removeObject(forKey: Self.key) }
+        store.set(fields, forKey: Self.key)
     }
 }

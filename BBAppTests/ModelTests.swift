@@ -47,13 +47,16 @@ struct ModelCatalogTests {
 @MainActor struct ModelStoreTests {
     @MainActor private final class Server {
         var remembered = Execution(agent: "claude-code", model: "opus-2", effort: "max", tier: "fast")
+        /// Чем обычно отвечает проект «другой».
+        var elsewhere: Execution?
         var codexFails = false
+        let memory = ModelMemory(store: UserDefaults(suiteName: "model-tests-\(UUID().uuidString)")!)
 
         func store() -> ModelStore {
-            ModelStore(source: .init(current: { _ in self.remembered }, catalog: { _, agent in
+            ModelStore(source: .init(current: { $0 == .project("другой") ? self.elsewhere ?? self.remembered : self.remembered }, catalog: { _, agent in
                 if agent == "codex", self.codexFails { return catalog([], error: ["code": "missing_executable"]) }
                 return agent == "codex" ? codex : claude
-            }))
+            }), memory: memory)
         }
     }
 
@@ -105,8 +108,52 @@ struct ModelCatalogTests {
 
         let fields = try #require(try await store.pick(forProject: "другой")).fields
         #expect(fields == ["providerId": "codex", "model": "gpt", "reasoningLevel": "low", "serviceTier": "default", "permissionMode": "full"])
+    }
+
+    @Test func choiceStaysForNextThreads() async throws {
+        let server = Server()
+        server.elsewhere = Execution(agent: "claude-code", model: "opus-1", effort: "low")
+        let store = server.store()
+        await store.load(project)
+        await store.pick(agent: "codex", at: project)
+        store.pick(access: "full", at: project)
         store.created()
-        #expect(try await store.pick(forProject: "p") == nil)
+        let next = ModelPick(agent: "codex", model: "gpt", effort: "low", tier: "default", access: "auto")
+        #expect(try await store.pick(forProject: "другой") == next, "модель та же, а полный доступ в другой проект не уходит")
+        #expect(try await server.store().pick(forProject: "другой") == next, "выбор пережил перезапуск")
+
+        // Обычная модель этого проекта выбрана рукой: в остальных нужна она же.
+        await store.load(.project("другой"))
+        await store.pick(agent: "claude-code", at: .project("другой"))
+        store.created()
+        #expect(try await store.pick(forProject: "p")?.model == "opus-1")
+
+        store.clear()
+        #expect(try await server.store().pick(forProject: "p") == nil)
+    }
+
+    @Test func effortTravelsWithItsModel() async throws {
+        let server = Server()
+        server.elsewhere = Execution(agent: "codex", model: "gpt", effort: "low")
+        let store = server.store()
+        await store.load(project)
+        store.pick(effort: "high", at: project)
+        let pick = try #require(try await store.pick(forProject: "другой"))
+        #expect(pick.model == "opus-2" && pick.agent == "claude-code" && pick.effort == "high")
+    }
+
+    @Test func projectWithoutChosenAgentUsesItsOwn() async throws {
+        let server = Server()
+        let store = server.store()
+        await store.load(project)
+        await store.pick(agent: "codex", at: project)
+        store.created()
+        server.codexFails = true
+        let other = ModelStore.Place.project("другой")
+        await store.load(other)
+        #expect(store.execution(at: other) == server.remembered)
+        #expect(store.catalog(at: other) == claude)
+        #expect(try await store.pick(forProject: "другой")?.model == "opus-2")
     }
 
     @Test func agentWithoutModelsChangesNothing() async throws {
