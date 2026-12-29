@@ -6,7 +6,8 @@ import Observation
 final class TimelineStore {
     /// Откуда лента берёт данные. Отдельным типом, чтобы проверять логику без сети.
     struct Source {
-        var latest: (String) async throws -> TimelineWindow
+        /// С тегом сервер отдаёт только изменения, а если уже забыл его — окно целиком.
+        var latest: (_ thread: String, _ after: String?) async throws -> TimelineAnswer
         var older: (String, TimelineCursor) async throws -> TimelineWindow
         var watch: (_ thread: String, _ tag: String?) -> Void
         var unwatch: (String) -> Void
@@ -64,6 +65,9 @@ final class TimelineStore {
     /// Приложение ушло в фон: до первого ответа сервера лента на экране считается старой копией.
     func markStale() {
         if window != nil { isFromDisk = true }
+        // Запрос, который застал сон, может висеть до тайм-аута и не пускать новый.
+        refresh?.cancel()
+        refresh = nil
     }
 
     func close() {
@@ -109,7 +113,7 @@ final class TimelineStore {
             loaded?.prepend(page: page, requested: cursor)
             olderPages += 1
         } catch let failure as APIError where failure.isStaleCursor {
-            guard let latest = try? await source.latest(threadId) else { return }
+            guard case .whole(let latest)? = try? await source.latest(threadId, nil) else { return }
             window = latest
             loaded?.recoverFromStaleCursor(latest: latest)
             source.watch(threadId, latest.tag)
@@ -141,18 +145,35 @@ final class TimelineStore {
     }
 
     private func runRefresh() async {
+        var wantsWhole = false
         repeat {
             needsAnotherRefresh = false
             do {
-                let latest = try await source.latest(threadId)
+                let asked = wantsWhole ? nil : window?.tag.nonEmpty
+                let answer = try await source.latest(threadId, asked)
                 guard !Task.isCancelled else { return }
                 error = nil
-                // Пока ждали ответ, дельты могли уйти дальше него.
-                if isFromDisk || latest.maxSeq >= (window?.maxSeq ?? -1) && latest.tag != window?.tag { accept(latest) }
+                wantsWhole = false
+                switch answer {
+                case .whole(let latest):
+                    // Пока ждали ответ, дельты могли уйти дальше него.
+                    if isFromDisk || latest.maxSeq >= (window?.maxSeq ?? -1) && latest.tag != window?.tag { accept(latest) }
+                case .delta(let delta):
+                    if let next = window?.applying(delta) {
+                        if next.tag == window?.tag { isFromDisk = false } else { accept(next) }
+                    } else if window?.tag == asked {
+                        wantsWhole = true
+                        needsAnotherRefresh = true
+                    } else if isFromDisk || (delta["maxSeq"]?.int ?? .max) > (window?.maxSeq ?? -1) {
+                        // Окно сдвинул сокет, и дельта к нему уже не подходит: спросим от нового тега.
+                        needsAnotherRefresh = true
+                    }
+                }
                 if let tag = window?.tag { source.watch(threadId, tag) }
             } catch is CancellationError {
                 return
             } catch {
+                guard !Task.isCancelled else { return }
                 self.error = error as? APIError ?? .invalidResponse
                 needsAnotherRefresh = false
             }
