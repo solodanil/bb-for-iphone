@@ -27,6 +27,13 @@ final class QueueStore {
 
     var messages: [QueuedMessage] { loaded.filter { !leaving.contains($0.id) } }
 
+    /// Сервер только что поставил сообщение в очередь: показываем сразу, не дожидаясь списка.
+    func add(_ message: QueuedMessage) {
+        // Списки, которые спросили раньше, про него могут не знать.
+        shown = asked
+        if !loaded.contains(where: { $0.id == message.id }) { loaded.append(message) }
+    }
+
     func refresh() { Task { await load() } }
 
     @discardableResult

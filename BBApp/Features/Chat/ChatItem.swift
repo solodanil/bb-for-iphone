@@ -171,7 +171,6 @@ nonisolated struct ChatFeed: Hashable, Sendable {
 }
 
 private nonisolated extension TimelineRow {
-    var moment: Date? { raw["startedAt"]?.date ?? raw["createdAt"]?.date }
     var end: Date? { raw["completedAt"]?.date ?? raw["createdAt"]?.date ?? moment }
 }
 

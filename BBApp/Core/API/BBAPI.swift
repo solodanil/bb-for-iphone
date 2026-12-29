@@ -249,7 +249,7 @@ final class BBAPI {
     private func deliver(_ message: OutgoingMessage) async throws -> SendResult {
         let body: [String: JSONValue] = ["input": Self.input(message.text, message.attachments), "mode": .string(message.steers ? "steer-if-active" : "queue-if-active")]
         let json = try await post("threads/\(message.threadId)/send", .object(body.merging(message.pick?.threadFields ?? [:]) { $1 }), idempotencyKey: message.id)
-        return json["delivery"]?.string == "queued" ? .queued : .sent(sequence: json["messageSequence"]?.int)
+        return json["delivery"]?.string == "queued" ? .queued(json["queuedMessage"].flatMap(QueuedMessage.init)) : .sent(sequence: json["messageSequence"]?.int)
     }
 
     func createThread(project: String, text: String, attachments: [Attachment] = [], pick: ModelPick? = nil) async throws -> ThreadSummary {
@@ -601,6 +601,7 @@ nonisolated struct QueuedMessage: Hashable, Identifiable, Sendable {
     let threadId: String
     let text: String
     let sendAt: Date?
+    let createdAt: Date?
     let state: String
     private let waitingOn: JSONValue?
     /// Пусто, если сообщение уже отправляется или его написал не человек.
@@ -614,11 +615,24 @@ nonisolated struct QueuedMessage: Hashable, Identifiable, Sendable {
         let words = content.filter(MessageEdit.isWritten).compactMap { $0["text"]?.string }.filter { !$0.isEmpty }
         text = words.isEmpty ? Self.fileOnly : words.joined(separator: "\n")
         sendAt = raw["sendAt"]?.date
+        createdAt = raw["createdAt"]?.date
         state = raw["state"]?.string ?? "queued"
         waitingOn = raw["waitingOn"]
         edit = if raw["editable"]?.bool == true, let updatedAt = raw["updatedAt"]?.int {
             MessageEdit(threadId: thread, target: .queued(id: id, updatedAt: updatedAt), content: content)
         } else { nil }
+    }
+
+    /// Ещё едет на сервер, но в очереди уже видно.
+    init(_ outgoing: OutgoingMessage) {
+        id = outgoing.id
+        threadId = outgoing.threadId
+        text = outgoing.queueText
+        sendAt = nil
+        createdAt = outgoing.createdAt
+        state = "queued"
+        waitingOn = nil
+        edit = nil
     }
 
     /// Сервер уже передаёт его агенту: ни отправить, ни убрать нельзя.

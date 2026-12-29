@@ -96,6 +96,7 @@ struct ThreadTreeTests {
         var saved: [[OutgoingMessage]] = []
         var checks = 0
         var isDelivered = false
+        var queued: [QueuedMessage] = []
 
         func outbox() -> Outbox {
             Outbox(source: .init(
@@ -106,7 +107,7 @@ struct ThreadTreeTests {
                     return try (results.isEmpty ? .success(.sent(sequence: 10)) : results.removeFirst()).get()
                 },
                 isDelivered: { [self] _ in checks += 1; return isDelivered },
-                save: { [self] in saved.append($0) }, queueChanged: { _ in }
+                save: { [self] in saved.append($0) }, queueChanged: { [self] in if let row = $1 { queued.append(row) } }
             ), retryDelay: { _ in .milliseconds(5) })
         }
     }
@@ -156,11 +157,98 @@ struct ThreadTreeTests {
         try await settle { outbox.messages.first?.state == .accepted(sequence: 10) }
     }
 
+    @Test func timelineAheadOfTheAnswerLeavesNoDuplicate() async throws {
+        let server = Server()
+        let outbox = server.outbox()
+        // Лента по сокету пришла раньше ответа на отправку и больше не меняется.
+        outbox.timelineReached(10, thread: "t")
+        outbox.send("привет", to: "t", afterSequence: 3)
+        try await settle { outbox.messages.isEmpty }
+        #expect(server.sent.count == 1)
+        // Чужой тред тут ни при чём.
+        outbox.send("привет", to: "other", afterSequence: 3)
+        try await settle { outbox.messages.first?.state == .accepted(sequence: 10) }
+    }
+
+    @Test func sameTextSentTwiceIsNotTakenForTheFirst() async throws {
+        let server = Server()
+        server.results = [.success(.sent(sequence: 10)), .failure(.http(status: 400, code: "invalid_request"))]
+        let outbox = server.outbox()
+        outbox.send("да", to: "t", afterSequence: 3)
+        outbox.send("да", to: "t", afterSequence: 3)
+        try await settle { if case .failed = outbox.messages.last?.state { true } else { false } }
+        #expect(outbox.messages.map(\.afterSequence) == [3, 10])
+    }
+
+    @Test func recognizesItselfInTheTimeline() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func row(_ text: String, seq: Int, after seconds: Double = 1, initiator: String = "user") -> TimelineRow {
+            TimelineRow(["id": .string("row-\(seq)"), "kind": "conversation", "role": "user", "text": .string(text), "initiator": .string(initiator),
+                         "sourceSeqStart": .int(seq), "sourceSeqEnd": .int(seq), "createdAt": .int(Int((now.timeIntervalSince1970 + seconds) * 1000))])
+        }
+        var message = OutgoingMessage(threadId: "t", text: "да", afterSequence: 5, createdAt: now)
+        #expect(!message.isShown(in: [row("да", seq: 6)], upTo: 6), "ещё не уходило")
+        message.firstAttemptAt = now
+        #expect(message.isShown(in: [row("да", seq: 6)], upTo: 6))
+        #expect(!message.isShown(in: [row("да", seq: 5)], upTo: 6), "было в ленте до отправки")
+        #expect(!message.isShown(in: [row("нет", seq: 6)], upTo: 6))
+        #expect(!message.isShown(in: [row("да", seq: 6, after: -3600)], upTo: 6), "давнее, которого не было в копии с диска")
+        #expect(!message.isShown(in: [row("да", seq: 6, initiator: "system")], upTo: 6), "служебного в чате не видно")
+        message.state = .accepted(sequence: 7)
+        #expect(!message.isShown(in: [], upTo: 6) && message.isShown(in: [], upTo: 7))
+        message.state = .failed("Отказ")
+        #expect(!message.isShown(in: [row("да", seq: 6)], upTo: 9), "отказ виден всегда")
+    }
+
     @Test func queuedMessageLeavesTheOutbox() async throws {
         let server = Server()
-        server.results = [.success(.queued)]
+        server.results = [.success(.queued(nil))]
         let outbox = server.outbox()
         outbox.send("потом", to: "t", afterSequence: 0)
         try await settle { outbox.messages.isEmpty }
+    }
+
+    private func queueRow(_ id: String, _ text: String, at date: Date = .now) throws -> QueuedMessage {
+        try #require(QueuedMessage(["id": .string(id), "threadId": "t", "state": "waiting", "createdAt": .int(Int(date.timeIntervalSince1970 * 1000)),
+                                    "content": [["type": "text", "text": .string(text)]]]))
+    }
+
+    @Test func messageToBusyAgentKeepsItsRowAboveTheField() async throws {
+        let server = Server()
+        let row = try queueRow("q1", "потом")
+        server.results = [.success(.queued(row))]
+        let outbox = server.outbox()
+        outbox.send("потом", expectsQueue: true, to: "t", afterSequence: 0)
+        let message = try #require(outbox.messages.first)
+        #expect(message.waitsInQueue && OutgoingMessage(message.json)?.expectsQueue == true)
+        let before = outbox.queueRows([], with: outbox.messages)
+        #expect(before.map(\.id) == [message.id] && before.first?.message.text == "потом" && before.first?.isReady == false)
+        try await settle { outbox.messages.isEmpty }
+        #expect(server.queued == [row])
+        let after = outbox.queueRows(server.queued, with: [])
+        #expect(after.map(\.id) == [message.id] && after.first?.message.id == "q1" && after.first?.isReady == true, "та же строка, а не новая")
+    }
+
+    @Test func queueAheadOfTheAnswerShowsOneRow() throws {
+        let outbox = Server().outbox()
+        var message = OutgoingMessage(threadId: "t", text: "да", expectsQueue: true, afterSequence: 0)
+        message.firstAttemptAt = .now
+        let row = try queueRow("q1", "да")
+        #expect(outbox.queueRows([row], with: [message]).map(\.id) == [message.id])
+        // Давно запланированное с тем же текстом — другое сообщение.
+        let old = try queueRow("q0", "да", at: .now.addingTimeInterval(-3600))
+        #expect(outbox.queueRows([old], with: [message]).map(\.id) == ["q0", message.id])
+        // Агент казался свободным, но сервер поставил в очередь: пузырю в ленте больше не место.
+        message.expectsQueue = false
+        #expect(outbox.isQueued(message, in: [row]) && !outbox.isQueued(message, in: [old]))
+        #expect(outbox.queueRows([], with: [message]).isEmpty)
+    }
+
+    @Test func messageDeliveredPastTheQueueMovesToTheFeed() {
+        var message = OutgoingMessage(threadId: "t", text: "да", expectsQueue: true, afterSequence: 0)
+        message.state = .accepted(sequence: 4)
+        #expect(!message.waitsInQueue)
+        message.state = .failed("Отказ")
+        #expect(!message.waitsInQueue, "кнопки «Повторить» и «Удалить» есть только в ленте")
     }
 }

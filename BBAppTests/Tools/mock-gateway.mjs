@@ -400,7 +400,7 @@ const server = createServer(async (req, res) => {
     case "/mock/long": for (let i = 0; i < 12; i += 1) rows.push(command(`Длинный шаг ${i + 1}`), reply(`Длинный ответ ${i + 1}. ` + "Текст в несколько строк, чтобы лента выросла на пару экранов. ".repeat(1 + (i % 4)))); publish(); return json(res, 200, {});
     // Сообщение, которому назначили время.
     case "/mock/schedule": queued.set("thr_live", [...(queued.get("thr_live") ?? []), { id: "q_later", threadId: "thr_live", content: [{ type: "text", text: "Проверь сборку утром", mentions: [] }],
-      state: "scheduled", sendAt: Date.now() + 86400e3, editable: true, updatedAt: Date.now() }]); changed(); return json(res, 200, {});
+      state: "scheduled", sendAt: Date.now() + 86400e3, editable: true, createdAt: Date.now(), updatedAt: Date.now() }]); changed(); return json(res, 200, {});
     // Длинный ответ пришёл, пока телефон показывает список.
     case "/mock/report": { seq += 1; rows.push(reply("Начало отчёта.\n\n" + Array.from({ length: 30 }, (_, i) => `Абзац ${i + 1}. Текст в несколько строк, чтобы отчёт занял пару экранов.`).join("\n\n") + "\n\nКонец отчёта.")); setIdle("thr_live"); publish(); return json(res, 200, {}); }
     case "/mock/finish": { seq += 1; rows.push(reply(`Итог ${finals += 1}. Всё готово.`)); setIdle("thr_live"); publish(); return json(res, 200, {}); }
@@ -562,7 +562,7 @@ const server = createServer(async (req, res) => {
         received.push(text); remember(id, input);
         if (input.mode === "steer-if-active") answers.push({ threadId: id, steer: text });
         if (id === "thr_live" && found.status === "active") {
-          const message = { id: `q${keys.size}`, threadId: id, content: input.input, state: "queued", sendAt: null, editable: true, updatedAt: Date.now() };
+          const message = { id: `q${keys.size}`, threadId: id, content: input.input, state: "queued", sendAt: null, editable: true, createdAt: Date.now(), updatedAt: Date.now() };
           queued.set(id, [...(queued.get(id) ?? []), message]);
           keys.set(key, { ok: true, delivery: "queued", queuedMessage: message });
         } else {

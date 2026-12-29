@@ -22,6 +22,8 @@ nonisolated struct TimelineRow: Hashable, Identifiable, Sendable {
         return raw["text"]?.string
     }
 
+    var moment: Date? { raw["startedAt"]?.date ?? raw["createdAt"]?.date }
+
     static func rows(from value: JSONValue?) -> [TimelineRow] {
         (value?.array ?? []).map(TimelineRow.init)
     }

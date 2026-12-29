@@ -130,14 +130,17 @@ final class AppModel {
         outbox = Outbox(source: .init(
             upload: { [weak self] in try await self?.upload($0, thread: $1.threadId) ?? .null },
             send: { [weak self] message in
-                guard let self else { return .queued }
+                guard let self else { return .queued(nil) }
                 let result = try await requireAPI().send(message)
                 if message.pick != nil, case .sent = result { Task { await self.models.sent(inThread: message.threadId) } }
                 return result
             },
             isDelivered: { [weak self] in try await self?.isDelivered($0) ?? false },
             save: { await cache.save(outbox: $0) },
-            queueChanged: { [weak self] in self?.refreshQueue($0) }
+            queueChanged: { [weak self] thread, message in
+                if let message, let queue = self?.queue, queue.threadId == thread { queue.add(message) }
+                self?.refreshQueue(thread)
+            }
         ))
         accessChanged()
     }
@@ -421,8 +424,10 @@ final class AppModel {
 
     func send(_ text: String, steers: Bool = false) {
         guard let timeline else { return }
+        // Пока агент работает или ждёт ответа, сервер ставит обычное сообщение в очередь.
+        let isBusy = openThread?.activity == .working || openThread?.activity == .waiting
         outbox.send(text, attachments: draftAttachments.removeValue(forKey: timeline.threadId) ?? [], steers: steers,
-                    pick: steers ? nil : models.pick(forThread: timeline.threadId), to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
+                    expectsQueue: isBusy && !steers, pick: steers ? nil : models.pick(forThread: timeline.threadId), to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
         setDraft("", for: timeline.threadId)
     }
 
@@ -597,7 +602,7 @@ final class AppModel {
 
     private func isDelivered(_ message: OutgoingMessage) async throws -> Bool {
         let api = try requireAPI()
-        if try await api.queue(thread: message.threadId).contains(where: { $0.text == (message.text.isEmpty ? QueuedMessage.fileOnly : message.text) }) { return true }
+        if try await api.queue(thread: message.threadId).contains(where: { $0.text == message.queueText }) { return true }
         let window = try await api.timeline(thread: message.threadId)
         return (window.rows + window.pendingSteers).contains { $0.sourceSeqEnd > message.afterSequence && $0.userText == message.text }
     }

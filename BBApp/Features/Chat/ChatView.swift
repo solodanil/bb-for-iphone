@@ -106,11 +106,24 @@ struct ChatView: View {
                  project: model.openThread?.projectId ?? AppModel.personalProject, unfolded: hold.mode == .bottom ? [] : unfolded)
     }
 
+    /// Отправленное, которого в ленте с сервера ещё нет.
+    private var unseen: [OutgoingMessage] {
+        let messages = model.outbox.messages(in: store.threadId)
+        guard !messages.isEmpty, let sequence = store.window?.maxSeq else { return messages }
+        let rows = store.rows
+        return messages.filter { !$0.isShown(in: rows, upTo: sequence) }
+    }
+
+    /// Из него в ленте то, что не стоит в очереди над полем.
+    private var outgoing: [OutgoingMessage] {
+        unseen.filter { !$0.waitsInQueue && !model.outbox.isQueued($0, in: model.queue?.messages ?? []) }
+    }
+
     private func liveQuestion(_ feed: ChatFeed) -> String? { isWorking ? feed.items.last(where: \.isUser)?.id : nil }
 
     @ViewBuilder private func feedView(_ proxy: ScrollViewProxy) -> some View {
         let feed = feed
-        let outgoing = model.outbox.messages(in: store.threadId)
+        let outgoing = outgoing
         // Вопрос, поднятый к верху экрана, и всё после него лежат отдельно: им нужна высота в целый экран.
         let tail = raisesQuestion && !outgoing.isEmpty ? feed.items.count : feed.items.lastIndex(where: \.isUser) ?? 0
         ScrollView {
@@ -462,7 +475,7 @@ struct ChatView: View {
     private func composer(_ proxy: ScrollViewProxy) -> some View {
         let isEditing = editing != nil
         let isBusy = isSaving || (question != nil && model.interactions?.isSending == true)
-        let queue = (model.queue?.messages ?? []).filter { $0.id != editing?.queuedId }
+        let queue = model.outbox.queueRows(model.queue?.messages ?? [], with: unseen).filter { $0.message.id != editing?.queuedId }
         return Composer(key: isEditing ? store.threadId + "-edit" : store.threadId, placeholder: isEditing ? "Сообщение" : hint,
                         text: $text, isFocused: $isFocused, queue: queue, isWorking: isWorking && !isEditing, isSending: isBusy,
                         allowsFiles: !isEditing && !isAnswering && !isBlocked, allowsText: !isSaving && (isEditing || !isBlocked),

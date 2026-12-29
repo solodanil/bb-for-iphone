@@ -11,7 +11,7 @@ struct Composer: View {
     let placeholder: String
     @Binding var text: String
     var isFocused: FocusState<Bool>.Binding
-    var queue: [QueuedMessage] = []
+    var queue: [QueueRow] = []
     var isWorking = false
     var isSending = false
     var allowsFiles = true
@@ -73,8 +73,8 @@ struct Composer: View {
     private var field: some View {
         VStack(spacing: 0) {
             Group {
-                ForEach(queue) { message in
-                    queued(message)
+                ForEach(queue) { row in
+                    queued(row)
                     BBColor.line.frame(height: 1).padding(.horizontal, 14)
                 }
                 if let editing {
@@ -490,14 +490,16 @@ struct Composer: View {
             .contentShape(.circle)
     }
 
-    private func queued(_ message: QueuedMessage) -> some View {
-        HStack(spacing: 10) {
+    private func queued(_ row: QueueRow) -> some View {
+        let message = row.message
+        let canEdit = message.edit != nil && editing == nil && row.isReady
+        return HStack(spacing: 10) {
             Button { if let target = message.edit { edit(target) } } label: {
                 HStack(spacing: 10) {
                     Icon("glyph-clock", size: 22).foregroundStyle(BBColor.secondary)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(message.text).foregroundStyle(BBColor.text)
-                        if let note = message.note() { Text(note).font(.bb(.footnote)).foregroundStyle(BBColor.secondary) }
+                        if let note = row.note { Text(note).font(.bb(.footnote)).foregroundStyle(BBColor.secondary) }
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -506,13 +508,16 @@ struct Composer: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .allowsHitTesting(message.edit != nil && editing == nil)
+            .allowsHitTesting(canEdit)
             .accessibilityHint(message.edit == nil ? "" : "Изменить")
-            if !message.isSending {
+            if !message.isSending, !row.isOffline {
                 Button { sendNow(message) } label: {
                     Text("Сейчас").font(.bb(.subheadline, .semibold)).foregroundStyle(BBColor.text).frame(minHeight: 56).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
+                // Пока сообщение едет на сервер, кнопка уже на месте, но отправлять ещё нечего.
+                .allowsHitTesting(row.isReady)
+                .accessibilityHidden(!row.isReady)
             }
         }
         .font(.bb(.subheadline))
@@ -520,8 +525,8 @@ struct Composer: View {
         .frame(minHeight: 56)
         .contentShape(.rect)
         .contextMenu {
-            if let target = message.edit, editing == nil { Button { edit(target) } label: { Label("Изменить", image: "glyph-pencil") } }
-            if !message.isSending { Button("Убрать из очереди", role: .destructive) { delete(message) } }
+            if canEdit, let target = message.edit { Button { edit(target) } label: { Label("Изменить", image: "glyph-pencil") } }
+            if !message.isSending, row.isReady { Button("Убрать из очереди", role: .destructive) { delete(message) } }
         }
     }
 

@@ -128,6 +128,24 @@ import Testing
         #expect(store.messages.isEmpty)
     }
 
+    @Test func newMessageIsShownBeforeTheListArrives() async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        var calls = 0
+        let store = QueueStore(threadId: "t", source: .init(load: { _ in
+            calls += 1
+            for await _ in gate { break }
+            return []
+        }, send: { _ in }, delete: { _ in }, report: { _ in }))
+        let stale = Task { await store.load() }
+        while calls == 0 { await Task.yield() }
+        let message = try #require(QueuedMessage(Self.row()))
+        store.add(message)
+        store.add(message)
+        open.yield()
+        _ = await stale.value
+        #expect(store.messages.map(\.id) == ["q"], "список спросили раньше, чем сообщение встало в очередь")
+    }
+
     @Test func rowExplainsWhatHoldsIt() throws {
         func note(_ change: [String: JSONValue]) throws -> String? { try #require(QueuedMessage(Self.row("q", change))).note() }
         #expect(try note([:]) == nil)

@@ -48,7 +48,7 @@ struct MultipartTests {
                 sent = message
                 return .sent(sequence: 5)
             },
-            isDelivered: { _ in false }, save: { _ in }, queueChanged: { _ in }
+            isDelivered: { _ in false }, save: { _ in }, queueChanged: { _, _ in }
         ), retryDelay: { _ in .milliseconds(5) })
         outbox.send("", attachments: [Attachment(name: "a.md", mimeType: "text/markdown", size: 3)], steers: true, to: "t", afterSequence: 0)
         for _ in 0..<400 where sent == nil { try await Task.sleep(for: .milliseconds(5)) }
