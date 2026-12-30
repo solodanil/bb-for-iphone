@@ -96,10 +96,12 @@ import UIKit
     }
 }
 
-/// Снимок уже виден в поле, но его файл ещё готовится.
-struct PendingPhoto: Identifiable {
+/// Снимок или файл уже виден в поле, но сам ещё готовится.
+struct PendingFile: Identifiable {
     /// Станет id вложения, поэтому плитка в поле остаётся той же самой.
     let id: String
-    let preview: UIImage
-    let load: () async throws -> Data
+    var name = "Фото"
+    var isImage = true
+    var preview: UIImage?
+    let load: () async throws -> Attachment
 }

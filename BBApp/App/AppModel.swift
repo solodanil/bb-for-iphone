@@ -33,8 +33,8 @@ final class AppModel {
     private(set) var suggestions: SuggestionStore?
     /// Файлы, которые прикрепили, но ещё не отправили.
     private(set) var draftAttachments: [String: [Attachment]] = [:]
-    /// Выбранные снимки, файлы которых ещё готовятся.
-    private(set) var pendingPhotos: [String: [PendingPhoto]] = [:]
+    /// Выбранные снимки и вставленные файлы, которые ещё готовятся.
+    private(set) var pendingFiles: [String: [PendingFile]] = [:]
     private(set) var isCreating = false
     /// Выбор модели под кнопкой «Отправить».
     private(set) var models: ModelStore!
@@ -260,7 +260,7 @@ final class AppModel {
         dictation.clear()
         AttachmentFiles.remove(draftAttachments.values.flatMap(\.self))
         draftAttachments = [:]
-        pendingPhotos = [:]
+        pendingFiles = [:]
         RemoteFiles.clear()
         pages.clear()
         cards.clear()
@@ -509,12 +509,14 @@ final class AppModel {
 
     // MARK: Файлы
 
+    private static let tooLarge = "Файл больше 35 МБ, bb такой не примет"
+
     /// Фото и файлы готовятся по очереди, поле ввода в это время свободно.
     func attach(to key: String, _ prepare: [() async throws -> Attachment]) {
         Task {
             for step in prepare {
                 do { draftAttachments[key, default: []].append(try await step()) } catch AttachmentFiles.Failure.tooLarge {
-                    actionError = "Файл больше 35 МБ, bb такой не примет"
+                    actionError = Self.tooLarge
                 } catch {
                     actionError = "Не удалось прочитать файл"
                 }
@@ -522,29 +524,30 @@ final class AppModel {
         }
     }
 
-    /// Снимки видны в поле сразу, а файлы догоняют: из iCloud они могут ехать долго.
-    func attach(_ photos: [PendingPhoto], to key: String) {
-        pendingPhotos[key, default: []] += photos
+    /// Плитки видны в поле сразу, а файлы догоняют: из iCloud или буфера другого устройства они могут ехать долго.
+    func attach(_ files: [PendingFile], to key: String) {
+        pendingFiles[key, default: []] += files
         Task {
-            for photo in photos {
+            for file in files {
                 do {
-                    let attachment = try await AttachmentFiles.addImage(try await photo.load(), id: photo.id)
-                    // Пока файл готовился, снимок могли убрать.
-                    if dropPending(photo.id, from: key) { draftAttachments[key, default: []].append(attachment) } else { AttachmentFiles.remove([attachment]) }
+                    let attachment = try await file.load()
+                    // Пока файл готовился, плитку могли убрать.
+                    if dropPending(file.id, from: key) { draftAttachments[key, default: []].append(attachment) } else { AttachmentFiles.remove([attachment]) }
                 } catch {
-                    if dropPending(photo.id, from: key) { actionError = "Не удалось загрузить фото" }
+                    guard dropPending(file.id, from: key) else { continue }
+                    actionError = if case AttachmentFiles.Failure.tooLarge = error { Self.tooLarge } else { file.isImage ? "Не удалось загрузить фото" : "Не удалось прочитать файл" }
                 }
             }
         }
     }
 
     @discardableResult func dropPending(_ id: String, from key: String) -> Bool {
-        guard let index = pendingPhotos[key]?.firstIndex(where: { $0.id == id }) else { return false }
-        pendingPhotos[key]?.remove(at: index)
+        guard let index = pendingFiles[key]?.firstIndex(where: { $0.id == id }) else { return false }
+        pendingFiles[key]?.remove(at: index)
         return true
     }
 
-    func hasFiles(in key: String) -> Bool { draftAttachments[key]?.isEmpty == false || pendingPhotos[key]?.isEmpty == false }
+    func hasFiles(in key: String) -> Bool { draftAttachments[key]?.isEmpty == false || pendingFiles[key]?.isEmpty == false }
 
     func detach(_ attachment: Attachment, from key: String) {
         draftAttachments[key]?.removeAll { $0.id == attachment.id }

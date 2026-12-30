@@ -33,10 +33,14 @@ struct LocalAttachmentTile: View {
     /// Пусто, пока файл готовится: виден только `preview`.
     let attachment: Attachment?
     var preview: UIImage?
+    /// Имя файла, который ещё готовится. У фото пусто.
+    var pendingName: String?
     @State private var image: UIImage?
 
     var body: some View {
-        if attachment?.isImage != false {
+        if let name = attachment.map({ $0.isImage ? nil : $0.name }) ?? pendingName {
+            FileTile(name: name, size: attachment?.size)
+        } else {
             BBColor.bubble
                 .overlay { if let image = image ?? preview { Image(uiImage: image).resizable().scaledToFill() } }
                 .frame(width: 84, height: 84)
@@ -48,8 +52,6 @@ struct LocalAttachmentTile: View {
                     image = UIImage(cgImage: ready)
                 }
                 .accessibilityLabel("Фото")
-        } else if let attachment {
-            FileTile(name: attachment.name, size: attachment.size)
         }
     }
 }
