@@ -280,7 +280,7 @@ struct CodeInkTests {
                 .fence(language: "ui", code: "", index: index, status: .closed)
             }
         }
-        #expect(!pages.contains(where: \.isTouched))
+        #expect(!pages.contains { $0.isTouched })
         for page in pages.dropLast() { desk.touch(page) }
         desk.touch(pages[0])
         desk.touch(pages[CardDesk.touchedLimit])
