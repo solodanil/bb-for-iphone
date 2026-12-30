@@ -239,6 +239,29 @@ struct SessionTests {
         #expect(asked.map(\.body) == [["operationId": "op", "expectedRequestSequence": 7, "input": new], ["expectedUpdatedAt": 5, "input": new], ["mode": "auto"]])
     }
 
+    @Test func continuesExactlyTheFailedTurn() async throws {
+        nonisolated(unsafe) var asked: (path: String, body: JSONValue)?
+        StubProtocol.handler = { request in
+            var body = Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+            }
+            asked = (request.url!.path, (try? JSONValue(data: body)) ?? .null)
+            return (200, "application/json", #"{"ok":true,"delivery":"sent","turnRequestId":"creq_1","attempt":2}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        let turn = try #require(FailedTurn(["turnRequestId": "creq_1", "inputAccepted": true, "retryQueued": false]))
+        #expect(turn.action == "Продолжить" && !turn.isQueued)
+        try await api.retry(turn, thread: "t")
+        #expect(asked?.path == "/api/v1/threads/t/retry")
+        #expect(asked?.body == ["turnRequestId": "creq_1"])
+        #expect(FailedTurn(["turnRequestId": "creq_1", "inputAccepted": false, "retryQueued": true])?.action == "Отправить ещё раз")
+        #expect(FailedTurn(.null) == nil && FailedTurn(nil) == nil)
+    }
+
     @Test func changesThreadInServerFormat() async throws {
         nonisolated(unsafe) var asked: [(method: String, path: String, body: JSONValue)] = []
         StubProtocol.handler = { request in

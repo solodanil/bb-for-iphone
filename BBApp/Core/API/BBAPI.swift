@@ -302,6 +302,11 @@ final class BBAPI {
 
     enum ThreadAction: String { case stop, read, unread, pin, unpin, unarchive, archive = "archive-all" }
 
+    /// Сервер продолжает именно этот ход, поэтому второе нажатие лишнего не запустит.
+    func retry(_ turn: FailedTurn, thread id: String) async throws {
+        _ = try await request("POST", "threads/\(id)/retry", body: .json(["turnRequestId": .string(turn.id)]), timeout: 60)
+    }
+
     func perform(_ action: ThreadAction, thread id: String) async throws {
         _ = try await request("POST", "threads/\(id)/\(action.rawValue)")
     }

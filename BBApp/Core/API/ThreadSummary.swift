@@ -1,5 +1,23 @@
 import Foundation
 
+/// Ход, который оборвался с ошибкой, например из-за лимита. Сервер отдаёт его только вместе с самим тредом, в списке его нет.
+nonisolated struct FailedTurn: Hashable, Sendable {
+    let id: String
+    /// Агент успел получить сообщение: ход продолжится. Иначе сообщение уйдёт заново.
+    let isAccepted: Bool
+    /// Повтор уже ждёт своего времени.
+    let isQueued: Bool
+
+    init?(_ raw: JSONValue?) {
+        guard let raw, let id = raw["turnRequestId"]?.string else { return nil }
+        self.id = id
+        isAccepted = raw["inputAccepted"]?.bool == true
+        isQueued = raw["retryQueued"]?.bool == true
+    }
+
+    var action: String { isAccepted ? "Продолжить" : "Отправить ещё раз" }
+}
+
 nonisolated struct ThreadSummary: Hashable, Identifiable, Sendable {
     enum Activity: Hashable, Sendable { case idle, working, waiting, failed }
     /// О чём сабтред сообщает родителю: обо всём, только если застрял, ни о чём.
