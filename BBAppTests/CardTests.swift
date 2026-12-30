@@ -154,6 +154,33 @@ struct ChatLinkTests {
         #expect(line.runs.compactMap(\.link?.absoluteString) == ["https://a.ru"])
     }
 
+    /// Слишком высокий Text iOS не рисует, поэтому длинное сообщение делится на куски.
+    @Test func longMessageIsSliced() {
+        func slices(_ text: String, longest: Int = .max) -> [String] {
+            AttributedString(text).slices(of: 60, longest: longest).map { String($0.characters) }
+        }
+        #expect(slices("") == [""])
+        #expect(slices("Коротко\nи ясно") == ["Коротко\nи ясно"])
+        let long = (1...40).map { "Строка \($0)" }.joined(separator: "\n\n") + "\n"
+        let parts = slices(long)
+        #expect(parts.count > 5)
+        #expect(parts.joined(separator: "\n") == long)
+        #expect(parts.allSatisfy { $0.last?.isNewline == false || $0 == parts.last })
+        let paragraph = Array(repeating: "слово", count: 100).joined(separator: " ")
+        #expect(slices(paragraph) == [paragraph])
+        let words = slices(paragraph, longest: 90)
+        #expect(words.joined(separator: " ") == paragraph)
+        #expect(words.allSatisfy { $0.count <= 100 })
+    }
+
+    @Test func slicesKeepLinksWhole() {
+        var link = AttributedString("название из нескольких слов")
+        link.link = URL(string: "bb-thread:thr_abc")
+        let parts = (AttributedString("Это ") + link + AttributedString(" и ещё текст")).slices(of: 10, longest: 10)
+        #expect(parts.contains { $0.runs.contains { $0.link != nil && String($0.link!.absoluteString) == "bb-thread:thr_abc" } })
+        #expect(parts.map { String($0.characters) }.contains { $0.contains("название из нескольких слов") })
+    }
+
     @Test func destinations() throws {
         let server = URL(string: "https://me.getbb.app")
         func link(_ text: String, environment: String? = "env_1") throws -> ChatLink? {
