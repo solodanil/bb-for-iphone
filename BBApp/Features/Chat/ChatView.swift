@@ -58,6 +58,31 @@ private struct GrowsAboveScreen: ViewModifier {
     }
 }
 
+/// Набранное лежит отдельно от чата: чат читает только то, пусто ли поле, и на каждую букву лента не пересобирается.
+@Observable
+final class ChatField {
+    var text = "" { didSet { if text.isEmpty != isEmpty { isEmpty = text.isEmpty } } }
+    private(set) var isEmpty = true
+}
+
+/// Привязка к тексту создаётся здесь: созданная в самом чате, она перерисовывала бы и его.
+private struct ChatComposer: View {
+    let field: ChatField
+    let composer: (Binding<String>) -> Composer
+
+    var body: some View {
+        @Bindable var field = field
+        composer($field.text)
+    }
+}
+
+private struct FieldWatcher: ViewModifier {
+    let field: ChatField
+    let changed: () -> Void
+
+    func body(content: Content) -> some View { content.onChange(of: field.text) { changed() } }
+}
+
 extension View {
     func growsAboveScreen() -> some View { modifier(GrowsAboveScreen()) }
 }
@@ -67,7 +92,7 @@ struct ChatView: View {
     let store: TimelineStore
     let showList: () -> Void
 
-    @State private var text = ""
+    @State private var field = ChatField()
     @State private var desk = CardDesk()
     @State private var opener = ChatLinkOpener()
     @Environment(\.chatRoutes) private var routes
@@ -96,6 +121,12 @@ struct ChatView: View {
     @State private var sentText: String?
     @FocusState private var isFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Не для `body`: чтение отсюда подписало бы ленту на каждую букву.
+    private var text: String {
+        get { field.text }
+        nonmutating set { field.text = newValue }
+    }
 
     var body: some View {
         // Не ScrollPosition: он помнит последнюю цель, и повторная прокрутка к ней ничего не делает.
@@ -234,12 +265,12 @@ struct ChatView: View {
             desk.open = { opener.open($0, model, routes) }
         }
         // Не initial: пустое поле стёрло бы черновик раньше, чем onAppear его прочитает.
-        .onChange(of: text) {
+        .modifier(FieldWatcher(field: field) {
             // Во время правки в поле чужой текст: ни черновику, ни карточкам он не нужен.
             guard editing == nil else { return }
             model.setDraft(text, for: store.threadId)
             desk.draftChanged(text)
-        }
+        })
         .onChange(of: model.drafts.revision) {
             if editing == nil { text = model.draft(for: store.threadId) }
         }
@@ -275,7 +306,7 @@ struct ChatView: View {
                 .onGeometryChange(for: CGFloat.self) { isPinned ? $0.frame(in: .scrollView).minY.rounded() : 0 } action: { _ in
                     if hold.mode == .answer(item.id), !isMoving { proxy.scrollTo(Self.start(of: item.id), anchor: .top) }
                 }
-            ChatItemView(item: item, isStreaming: isStreaming(item, feed), edit: editSent, isJustSent: isJustSent)
+            ChatItemView(item: item, isStreaming: isStreaming(item, feed), edit: editSent, isJustSent: isJustSent).equatable()
         }
         .padding(.top, -Self.startGap)
     }
@@ -404,7 +435,7 @@ struct ChatView: View {
 
     /// Подсказка уместна, только когда ход за человеком и он ещё ничего не начал писать.
     private var canSuggest: Bool {
-        text.isEmpty && editing == nil && !isWorking && question == nil && model.queue?.messages.isEmpty != false && model.outbox.messages(in: store.threadId).isEmpty
+        field.isEmpty && editing == nil && !isWorking && question == nil && model.queue?.messages.isEmpty != false && model.outbox.messages(in: store.threadId).isEmpty
             && !model.drafts.hasFiles(in: store.threadId)
     }
 
@@ -504,12 +535,17 @@ struct ChatView: View {
         let isEditing = editing != nil
         let isBusy = isSaving || (question != nil && model.interactions?.isSending == true)
         let queue = model.outbox.queueRows(model.queue?.messages ?? [], with: unseen).filter { $0.message.id != editing?.queuedId }
-        return Composer(key: isEditing ? store.threadId + DictationTarget.editSuffix : store.threadId, placeholder: isEditing ? "Сообщение" : hint,
-                        text: $text, isFocused: $isFocused, queue: queue, isWorking: isWorking && !isEditing, isSending: isBusy,
-                        allowsFiles: !isEditing && !isAnswering && !isBlocked, allowsText: !isSaving && (isEditing || !isBlocked),
-                        suggestion: canSuggest ? model.suggestions?.current?.text : nil, takeSuggestion: takeSuggestion, editing: editing,
-                        place: isEditing ? nil : modelPlace, send: { send(proxy) }, stop: { if let thread = model.openThread { model.stop(thread) } },
-                        sendNow: model.sendNow, delete: model.deleteQueued, edit: startEditing, cancelEditing: stopEditing)
+        let placeholder = isEditing ? "Сообщение" : hint, showsWork = isWorking && !isEditing
+        let allowsFiles = !isEditing && !isAnswering && !isBlocked, allowsText = !isSaving && (isEditing || !isBlocked)
+        let suggestion = canSuggest ? model.suggestions?.current?.text : nil, edited = editing, place = isEditing ? nil : modelPlace
+        return ChatComposer(field: field) { text in
+            Composer(key: isEditing ? store.threadId + DictationTarget.editSuffix : store.threadId, placeholder: placeholder,
+                     text: text, isFocused: $isFocused, queue: queue, isWorking: showsWork, isSending: isBusy,
+                     allowsFiles: allowsFiles, allowsText: allowsText,
+                     suggestion: suggestion, takeSuggestion: takeSuggestion, editing: edited,
+                     place: place, send: { send(proxy) }, stop: { if let thread = model.openThread { model.stop(thread) } },
+                     sendNow: model.sendNow, delete: model.deleteQueued, edit: startEditing, cancelEditing: stopEditing)
+        }
     }
 
     /// Ответ на вопрос агента идёт в тот же ход: модель ему не выбирают.
@@ -813,6 +849,13 @@ struct ChatItemView: View {
         case .note(let text):
             Text(text).font(.bb(.subheadline)).foregroundStyle(BBColor.tertiary)
         }
+    }
+}
+
+extension ChatItemView: Equatable {
+    /// Замыкание правки каждый раз новое, хотя делает то же самое. Из-за него ответ разбирался бы заново при любом обновлении чата.
+    static func == (old: Self, new: Self) -> Bool {
+        old.item == new.item && old.isStreaming == new.isStreaming && old.isJustSent == new.isJustSent && (old.edit == nil) == (new.edit == nil)
     }
 }
 
