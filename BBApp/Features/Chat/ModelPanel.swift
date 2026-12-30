@@ -55,7 +55,7 @@ struct ModelPanel: View {
     static let width: CGFloat = 290
     private static let radius: CGFloat = 28
     /// С такими строками всё помещается над клавиатурой без прокрутки.
-    private static let rowHeight: CGFloat = 40
+    private static let rowHeight: CGFloat = 38
     /// Панель держит эту высоту, пока не измерила содержимое.
     @State private var height: CGFloat = 0
 
@@ -261,50 +261,59 @@ struct ModelPanel: View {
     }
 }
 
-/// Усилие по шагам: у каждой модели свой набор.
+/// Усилие по шагам: у каждой модели свой набор. Ручка идёт за пальцем, а отпущенная встаёт на ближайший шаг.
 private struct EffortSlider: View {
     let levels: [String]
     let level: String
     let title: (String) -> String
     let pick: (String) -> Void
 
-    private static let knob: CGFloat = 24
+    private static let height: CGFloat = 32
+    private static let inset: CGFloat = 3
+    private static let dot: CGFloat = 5
+
+    /// Где палец. Пусто, когда ползунок отпустили.
+    @GestureState private var finger: CGFloat?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var index: Int { levels.firstIndex(of: level) ?? 0 }
 
     var body: some View {
-        VStack(spacing: 2) {
+        VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text("Усилие").foregroundStyle(BBColor.text).frame(maxWidth: .infinity, alignment: .leading)
-                Text(title(level)).foregroundStyle(BBColor.secondary)
+                Text(title(level)).foregroundStyle(BBColor.action).contentTransition(.opacity).animation(.smooth(duration: 0.15), value: level)
             }
             .font(.bb(.body))
             .lineLimit(1)
             GeometryReader { geometry in
-                let step = (geometry.size.width - Self.knob) / CGFloat(max(1, levels.count - 1))
-                let place = Self.knob / 2 + step * CGFloat(index)
+                let edge = Self.height / 2
+                let step = (geometry.size.width - Self.height) / CGFloat(max(1, levels.count - 1))
+                let place = finger.map { min(geometry.size.width - edge, max(edge, $0)) } ?? edge + step * CGFloat(index)
                 ZStack(alignment: .leading) {
-                    Capsule().fill(BBColor.line).frame(height: 4)
-                    Capsule().fill(BBColor.text).frame(width: place, height: 4)
-                    ForEach(levels.indices.filter { $0 > index }, id: \.self) { index in
-                        Circle().fill(BBColor.tertiary).frame(width: 4, height: 4).offset(x: Self.knob / 2 + step * CGFloat(index) - 2)
-                    }
-                    Circle().fill(.white).shadow(color: .black.opacity(0.22), radius: 4, y: 2)
-                        .frame(width: Self.knob, height: Self.knob)
-                        .offset(x: place - Self.knob / 2)
+                    Capsule().fill(BBColor.text.opacity(0.07))
+                    dots(step).foregroundStyle(BBColor.tertiary.opacity(0.7))
+                    Capsule().fill(BBColor.action).frame(width: place + edge)
+                    // Пройденные шаги видны и на заливке.
+                    dots(step).foregroundStyle(.white.opacity(0.4)).mask(alignment: .leading) { Capsule().frame(width: place + edge) }
+                    Circle().fill(.white).shadow(color: .black.opacity(0.18), radius: 3, y: 1)
+                        .frame(width: Self.height - Self.inset * 2, height: Self.height - Self.inset * 2)
+                        .offset(x: place - edge + Self.inset)
                 }
-                .frame(maxHeight: .infinity)
                 .contentShape(.rect)
-                .animation(.snappy(duration: 0.2), value: index)
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                    let next = levels[min(levels.count - 1, max(0, Int(((value.location.x - Self.knob / 2) / step).rounded())))]
-                    if next != level { pick(next) }
-                })
+                .animation(reduceMotion ? nil : .spring(duration: finger == nil ? 0.32 : 0.12, bounce: finger == nil ? 0.2 : 0), value: place)
+                .gesture(DragGesture(minimumDistance: 0)
+                    .updating($finger) { value, finger, _ in finger = value.location.x }
+                    .onChanged { value in
+                        let next = levels[min(levels.count - 1, max(0, Int(((value.location.x - edge) / step).rounded())))]
+                        if next != level { pick(next) }
+                    })
             }
-            .frame(height: 30)
+            .frame(height: Self.height)
         }
         .padding(.horizontal, 18)
-        .padding(.top, 6)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
         .accessibilityElement()
         .accessibilityLabel("Усилие")
         .accessibilityValue(title(level))
@@ -313,6 +322,15 @@ private struct EffortSlider: View {
             let next = index + (direction == .increment ? 1 : -1)
             if levels.indices.contains(next) { pick(levels[next]) }
         }
+    }
+
+    private func dots(_ step: CGFloat) -> some View {
+        ZStack(alignment: .leading) {
+            ForEach(levels.indices, id: \.self) { index in
+                Circle().frame(width: Self.dot, height: Self.dot).offset(x: (Self.height - Self.dot) / 2 + step * CGFloat(index))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 
