@@ -155,6 +155,7 @@ struct CodeEntryView: View {
                 if pairing.isCodeSpent {
                     // Код одноразовый, повторять его бессмысленно.
                     Button("Ввести новый код") {
+                        pairing.reset()
                         code = ""
                         focus = .code
                     }
