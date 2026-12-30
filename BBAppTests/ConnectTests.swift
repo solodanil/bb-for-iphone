@@ -214,6 +214,19 @@ struct SessionTests {
         #expect(asked?.contains("limitPerGroup=50") == true)
     }
 
+    @Test func failedDelegationTellsReason() async throws {
+        StubProtocol.handler = { _ in
+            (500, "application/json", #"{"ok":false,"error":{"code":"handler_error","message":"HTTP 409: This project checkout has no usable git branch."}}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        let task = try #require(TaskItem(["id": "t", "projectId": "p", "key": "CHI-25", "number": 25, "title": "Сервер", "status": "todo", "priority": "urgent"]))
+        let preset = try #require(TaskPreset(["id": "f", "name": "Флоу"]))
+        let refusal = await #expect(throws: PluginRefusal.self) { try await api.delegate(task, to: preset) }
+        #expect(refusal?.message == "В папке проекта нет git-репозитория с коммитами, поэтому агенту не создать рабочую копию")
+        #expect(PluginRefusal(delegation: "HTTP 404: Preset not found").message == "Агент не запустился: Preset not found")
+    }
+
     @Test func savesEditsInServerFormat() async throws {
         nonisolated(unsafe) var asked: [(method: String, path: String, body: JSONValue)] = []
         StubProtocol.handler = { request in

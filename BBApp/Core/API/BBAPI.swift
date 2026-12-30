@@ -12,6 +12,18 @@ nonisolated enum APIError: Error, Hashable, Sendable {
 /// Плагин отказал и объяснил почему: «Это не выгрузка тренировок из Hevy».
 nonisolated struct PluginRefusal: Error { let message: String }
 
+nonisolated extension PluginRefusal {
+    /// Почему bb не запустил агента. Сервер пишет по-английски и с кодом: «HTTP 409: This project checkout has no usable git branch.»
+    init(delegation raw: String) {
+        let reason = raw.replacing(/^HTTP \d+:\s/, with: "")
+        message = switch reason {
+        case "This project checkout has no usable git branch.": "В папке проекта нет git-репозитория с коммитами, поэтому агенту не создать рабочую копию"
+        case "This project checkout could not be inspected.": "Не получилось проверить папку проекта на компьютере"
+        default: "Агент не запустился: \(reason)"
+        }
+    }
+}
+
 /// Сервисы, в которые входят со страницы «Сегодня».
 nonisolated enum TodayService: String, Sendable { case finance, pro }
 
@@ -201,8 +213,13 @@ final class BBAPI {
 
     /// Запускает агента и возвращает тред, в котором он работает.
     func delegate(_ task: TaskItem, to preset: TaskPreset) async throws -> String {
-        guard let thread = try await rpc("tasks", "delegate", ["taskId": .string(task.id), "presetId": .string(preset.id)], timeout: 60)["threadId"]?.string else { throw APIError.invalidResponse }
-        return thread
+        do {
+            let json = try await explained("tasks", "delegate", ["taskId": .string(task.id), "presetId": .string(preset.id)])
+            guard let thread = json["threadId"]?.string else { throw APIError.invalidResponse }
+            return thread
+        } catch let refusal as PluginRefusal {
+            throw PluginRefusal(delegation: refusal.message)
+        }
     }
 
     private static func task(_ json: JSONValue) throws -> TaskItem {
