@@ -10,7 +10,10 @@ struct BBApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .onChange(of: scenePhase, initial: true) { _, phase in model.scenePhaseChanged(phase) }
+                .onChange(of: scenePhase, initial: true) { _, phase in
+                    if phase == .active { SiriMenus.hide() }
+                    model.scenePhaseChanged(phase)
+                }
         }
     }
 }

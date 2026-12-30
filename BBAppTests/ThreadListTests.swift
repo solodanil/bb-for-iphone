@@ -42,6 +42,16 @@ struct ThreadTreeTests {
         #expect(!pending.hides("a"))
     }
 
+    @Test func threadKnowsItsLinkAndWhatParentHears() throws {
+        let child = thread("thr_a", ["parentThreadId": "p", "parentNotifications": "stuck"])
+        #expect(child.parentNotifications == .stuck)
+        #expect(child.with(["parentNotifications": "off"]).parentNotifications == .off)
+        #expect(thread("b", ["parentNotifications": "новое"]).parentNotifications == nil)
+        let link = child.link(on: URL(string: "https://bee.getbb.app")!)
+        #expect(link.absoluteString == "https://bee.getbb.app/threads/thr_a")
+        #expect(ChatLink(link, thread: "t", environment: nil, server: URL(string: "https://bee.getbb.app")) == .thread("thr_a", message: nil))
+    }
+
     @Test func recentPutsWaitingThenWorkingThenNewest() {
         let rows = rows([
             thread("свежий", hoursAgo: 0.1), thread("работает", hoursAgo: 5, ["status": "active"]), thread("ждёт", hoursAgo: 9, ["hasPendingInteraction": true]),

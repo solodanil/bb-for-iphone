@@ -2,6 +2,8 @@ import Foundation
 
 nonisolated struct ThreadSummary: Hashable, Identifiable, Sendable {
     enum Activity: Hashable, Sendable { case idle, working, waiting, failed }
+    /// О чём сабтред сообщает родителю: обо всём, только если застрял, ни о чём.
+    enum ParentNotifications: String, CaseIterable, Sendable { case auto, stuck, off }
 
     let raw: JSONValue
     let id: String
@@ -46,6 +48,12 @@ nonisolated struct ThreadSummary: Hashable, Identifiable, Sendable {
             attention > (raw["lastReadAt"]?.date ?? .distantPast)
         } else { false }
     }
+
+    /// `nil` — сервер прислал значение, которого мы не знаем.
+    var parentNotifications: ParentNotifications? { raw["parentNotifications"]?.string.flatMap(ParentNotifications.init) }
+
+    /// Как «Copy link» на вебе: сервер сам откроет тред в его проекте.
+    func link(on server: URL) -> URL { server.appending(path: "threads/\(id)") }
 
     /// Меняет поля сразу, не дожидаясь, пока сервер пришлёт новый список.
     func with(_ fields: [String: JSONValue]) -> ThreadSummary {

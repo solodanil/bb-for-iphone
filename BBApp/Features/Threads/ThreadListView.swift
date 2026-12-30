@@ -267,23 +267,6 @@ struct ThreadListView: View {
     }
 }
 
-/// Действия с тредом: в меню строки и в шапке чата они одни и те же.
-struct ThreadActions: View {
-    @Environment(AppModel.self) private var model
-    let thread: ThreadSummary
-    var onArchive: () -> Void = {}
-
-    var body: some View {
-        Button { model.setPinned(!thread.isPinned, thread) } label: { Label(thread.isPinned ? "Открепить" : "Закрепить", image: "glyph-pin") }
-        if thread.isUnread {
-            Button { model.markRead(thread) } label: { Label("Отметить прочитанным", systemImage: "checkmark.circle") }
-        } else {
-            Button { model.setUnread(thread) } label: { Label("Отметить непрочитанным", systemImage: "circle.fill") }
-        }
-        Button { model.archive(thread); onArchive() } label: { Label("В архив", image: "ui-archive") }
-    }
-}
-
 struct RowButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.background(configuration.isPressed ? BBColor.bubble : .clear)
