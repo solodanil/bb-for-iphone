@@ -20,6 +20,21 @@ struct ChatFeedTests {
         #expect(ids([step("1", "pending"), reply("2"), step("3", "completed")]) == ["2", "work-3"])
     }
 
+    @MainActor @Test func wrappedLineStaysInItsListItem() {
+        func shape(_ text: String) -> [String] {
+            ChatMarkdown.blocks(from: text).map { block in
+                switch block {
+                case .list(let items): items.map { "\($0.marker) \($0.text)" }.joined(separator: "|")
+                case .paragraph(let text): text
+                default: "?"
+                }
+            }
+        }
+        #expect(shape("1. Первый\n   пункт\n2. Второй\nпункт") == ["1. Первый пункт|2. Второй пункт"])
+        #expect(shape("- Пункт\n\nАбзац\nдальше") == ["• Пункт", "Абзац дальше"], "после пустой строки идёт новый абзац")
+        #expect(shape("Абзац\n- Пункт") == ["Абзац", "• Пункт"])
+    }
+
     @Test func answerKnowsWhenItWasWritten() {
         let feed = ChatFeed(rows: [reply("1", at: 5000)], isWorking: false)
         #expect(feed.items.last?.date == Date(timeIntervalSince1970: 5))
