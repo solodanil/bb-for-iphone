@@ -56,7 +56,6 @@ final class Dictation {
             return
         }
         do {
-            Speaker.shared.stop()
             try AttachmentFiles.prepare(folder)
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .default)

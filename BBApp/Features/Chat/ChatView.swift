@@ -817,7 +817,6 @@ struct ChatItemView: View {
 private struct AnswerActions: View {
     let text: String
     @State private var isCopied = false
-    private var speaker: Speaker { .shared }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -826,8 +825,6 @@ private struct AnswerActions: View {
                 isCopied = true
             } label: { isCopied ? icon("glyph-check") : icon("ui-copy") }
                 .accessibilityLabel(isCopied ? "Скопировано" : "Скопировать ответ")
-            Button { speaker.toggle(text) } label: { icon(speaker.current == text ? "ui-stop" : "ui-speaker") }
-                .accessibilityLabel(speaker.current == text ? "Остановить чтение" : "Прочитать вслух")
             ShareLink(item: text) { icon("ui-share") }.accessibilityLabel("Поделиться")
         }
         .buttonStyle(.plain)

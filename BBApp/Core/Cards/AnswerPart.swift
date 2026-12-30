@@ -42,7 +42,7 @@ nonisolated enum AnswerPart: Hashable, Sendable {
     case task(key: String, title: String?)
     case note(String)
 
-    /// То, что имеет смысл скопировать или прочитать вслух: без кода карточек.
+    /// То, что имеет смысл скопировать или отправить: без кода карточек.
     static func plainText(of text: String, thread: String) -> String {
         guard text.contains("::") || text.contains("```") || text.contains("~~~") else { return text }
         let parts = parts(of: text, thread: thread, splitsImages: false)
