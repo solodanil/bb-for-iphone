@@ -110,10 +110,19 @@ function Fence({ children }: { children?: ReactNode }) {
   );
 }
 
+/** Прокрутку вбок держит обёртка: у самой таблицы ширина посчитана. */
+function ProseTable({ children }: { children?: ReactNode }) {
+  return (
+    <div className="bb-table">
+      <table>{children}</table>
+    </div>
+  );
+}
+
 export function Markdown({ content, className }: { content: string; className?: string }) {
   return (
     <div className={clsx("bb-prose", className)}>
-      <ReactMarkdown remarkPlugins={plugins} components={{ pre: Fence }} urlTransform={(url) => url}>
+      <ReactMarkdown remarkPlugins={plugins} components={{ pre: Fence, table: ProseTable }} urlTransform={(url) => url}>
         {content}
       </ReactMarkdown>
     </div>

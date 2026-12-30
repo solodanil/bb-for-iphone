@@ -193,34 +193,145 @@ private struct PlainCodeBlock: View {
 private struct PlainTable: View {
     let header: [String]
     let rows: [[String]]
+    /// Во сколько раз текст крупнее обычного.
+    @ScaledMetric(relativeTo: .subheadline) private var unit: CGFloat = 1
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// До первого замера берём ширину прошлой таблицы: почти всегда она та же, и лента не прыгает.
+    @State private var available = Self.lastWidth
+    @MainActor private static var lastWidth: CGFloat = 350
 
     var body: some View {
+        let cells = ([header] + rows).map { $0.map { ChatMarkdown.inline($0).dressed } }
         ScrollView(.horizontal) {
-            Grid(alignment: .leading, horizontalSpacing: 30, verticalSpacing: 0) {
-                row(header).fontWeight(.semibold)
-                ForEach(rows.indices, id: \.self) { index in
-                    line
-                    row(rows[index])
+            TableGrid(columns: header.count, words: words(cells), available: available, unit: unit) {
+                ForEach(cells.indices, id: \.self) { row in
+                    ForEach(header.indices, id: \.self) { column in
+                        MentionText(content: column < cells[row].count ? cells[row][column] : AttributedString())
+                            .fontWeight(row == 0 ? .semibold : nil)
+                    }
+                    SoloColor.neutral200
                 }
-                line
             }
         }
         .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .font(.subheadline)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+            guard width > 0 else { return }
+            available = width
+            Self.lastWidth = width
+        }
     }
 
-    private var line: some View {
-        SoloColor.neutral200.frame(height: 1).gridCellUnsizedAxes(.horizontal)
+    /// Ширина самого длинного слова в каждой колонке. Меряем полужирным: в ячейке бывает и такой.
+    private func words(_ cells: [[AttributedString]]) -> [CGFloat] {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
+        let size = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize
+        let font = UIFont.systemFont(ofSize: size, weight: .semibold)
+        return header.indices.map { column in
+            let words = cells.flatMap { row in column < row.count ? String(row[column].characters).split(whereSeparator: \.isWhitespace) : [] }
+            guard let longest = words.max(by: { $0.count < $1.count }) else { return 0 }
+            return ceil((String(longest) as NSString).size(withAttributes: [.font: font]).width) + 1
+        }
     }
+}
 
-    private func row(_ cells: [String]) -> some View {
-        GridRow(alignment: .firstTextBaseline) {
-            ForEach(cells.indices, id: \.self) { index in
-                MentionText(content: ChatMarkdown.inline(cells[index]).dressed)
-                    .frame(maxWidth: 240, alignment: .leading)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .padding(.vertical, 12)
+/// Ширины колонок таблицы. Те же правила у таблиц в карточках: Web/src/tables.ts, правки нужны в обоих местах.
+nonisolated enum TableColumns {
+    /// Сначала пробуем уместить таблицу без прокрутки, но чтобы слова не рвались, а текст не вытягивался в столбик.
+    /// Не вышло — даём колонкам удобную ширину, и таблица листается вбок.
+    /// - Parameters:
+    ///   - natural: ширина, при которой ничего не переносится.
+    ///   - words: ширина самого длинного слова.
+    static func widths(natural: [CGFloat], words: [CGFloat], available: CGFloat, unit: CGFloat = 1) -> [CGFloat] {
+        func total(_ widths: [CGFloat]) -> CGFloat { widths.reduce(0, +) }
+        guard total(natural) > available else { return natural }
+        func widths(lines: CGFloat, _ low: CGFloat, _ high: CGFloat) -> [CGFloat] {
+            zip(natural, words).map { natural, word in
+                min(natural, max(min(word, 240 * unit), min(max(natural / lines, low * unit), high * unit)))
             }
+        }
+        // Короткую колонку переносим, только если без этого таблица не помещается.
+        let base = [widths(lines: 5, 120, 200), widths(lines: 5, 88, 200)].first { total($0) <= available } ?? widths(lines: 4, 120, 240)
+        let spare = available - total(base)
+        guard spare > 0 else { return peeking(base, words: words, available: available, unit: unit) }
+        // Остаток получают те, кому не хватило, и тем больше, чем больше не хватило.
+        let wanted = total(natural) - total(base)
+        return zip(base, natural).map { $0 + spare * ($1 - $0) / wanted }
+    }
+
+    /// Если край экрана совпал с границей колонок, не видно, что таблица листается: сужаем одну, чтобы выглянула следующая.
+    private static func peeking(_ widths: [CGFloat], words: [CGFloat], available: CGFloat, unit: CGFloat) -> [CGFloat] {
+        let peek = 36 * unit
+        var edge: CGFloat = 0
+        for last in widths.indices.dropLast() {
+            edge += widths[last]
+            let extra = edge - (available - peek)
+            if extra <= 0 { continue }
+            if extra > peek * 2 { break }
+            let slack = (0...last).map { widths[$0] - max(min(words[$0], 240 * unit), 88 * unit) }
+            guard let roomy = slack.indices.max(by: { slack[$0] < slack[$1] }), slack[roomy] >= extra else { break }
+            var result = widths
+            result[roomy] -= extra
+            return result
+        }
+        return widths
+    }
+}
+
+/// Ячейки идут строками, после каждой строки — линия под ней.
+private nonisolated struct TableGrid: Layout {
+    let columns: Int
+    let words: [CGFloat]
+    let available: CGFloat
+    let unit: CGFloat
+    private static let gap: CGFloat = 20
+    private static let inset: CGFloat = 12
+
+    struct Plan {
+        var widths: [CGFloat] = []
+        var heights: [CGFloat] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Plan { plan(subviews) }
+    func updateCache(_ cache: inout Plan, subviews: Subviews) { cache = plan(subviews) }
+
+    /// Отступ справа есть у каждой колонки, кроме последней.
+    private func gap(_ column: Int) -> CGFloat { column < columns - 1 ? Self.gap : 0 }
+
+    private func plan(_ subviews: Subviews) -> Plan {
+        guard columns > 0 else { return Plan() }
+        let stride = columns + 1, rows = subviews.count / stride
+        let natural = (0..<columns).map { column in
+            ((0..<rows).map { subviews[$0 * stride + column].sizeThatFits(.unspecified).width }.max() ?? 0).rounded(.up) + gap(column)
+        }
+        let widths = TableColumns.widths(natural: natural, words: words.indices.map { words[$0] + gap($0) }, available: available, unit: unit)
+        let heights = (0..<rows).map { row in
+            (0..<columns).map { column in
+                subviews[row * stride + column].sizeThatFits(ProposedViewSize(width: widths[column] - gap(column), height: nil)).height
+            }.max() ?? 0
+        }
+        return Plan(widths: widths, heights: heights)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Plan) -> CGSize {
+        // Узкая таблица тоже во всю ширину: линии идут до края, как в карточках.
+        CGSize(width: max(cache.widths.reduce(0, +), available), height: cache.heights.reduce(0) { $0 + $1 + Self.inset * 2 + 1 })
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Plan) {
+        var y = bounds.minY
+        for (row, height) in cache.heights.enumerated() {
+            var x = bounds.minX
+            for (column, width) in cache.widths.enumerated() {
+                subviews[row * (columns + 1) + column].place(
+                    at: CGPoint(x: x, y: y + Self.inset), proposal: ProposedViewSize(width: width - gap(column), height: height)
+                )
+                x += width
+            }
+            y += height + Self.inset * 2
+            subviews[row * (columns + 1) + columns].place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: 1))
+            y += 1
         }
     }
 }

@@ -15,6 +15,7 @@ import { Diagram } from "./diagram";
 import { openThread, setDraft, submitted } from "./composer";
 import { HtmlPage, PageFile } from "./page";
 import { conversationChanged, pluginSdkApp } from "./sdk";
+import { watchTables } from "./tables";
 
 export interface Card {
   readonly key: string;
@@ -181,6 +182,7 @@ Object.assign(globalThis, {
 });
 
 const root = document.getElementById("root")!;
+watchTables(root);
 createRoot(root).render(
   <Boundary>
     <Host />
