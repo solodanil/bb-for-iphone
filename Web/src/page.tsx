@@ -24,7 +24,8 @@ export function HtmlPage({ html, title, requested }: { html: string; title: stri
       if (height !== undefined) return setContentHeight(height);
       const link = readFrameLinkRequest(event.data);
       if (link === undefined) return;
-      tell("openUrl", { url: link.url });
+      // Скрипт страницы может прислать это и без касания, поэтому приложение переспросит.
+      tell("openUrl", { url: link.url, asks: true });
       frame.current?.contentWindow?.postMessage(frameResult(link.id), "*");
     };
     addEventListener("message", listen);

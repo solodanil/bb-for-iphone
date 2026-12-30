@@ -251,3 +251,10 @@ struct CodeInkTests {
         #expect(String(CodeInk.text(code, language: "swift").characters) == code)
     }
 }
+
+@MainActor struct PageLinkTests {
+    @Test(arguments: [("https://bb.dev/a", true), ("HTTP://bb.dev", true), ("tel:112", false), ("bb-card://app/card.html", false), ("javascript:alert(1)", false), ("https:", false)])
+    func agentPageOpensOnlyWebAddresses(address: String, isAllowed: Bool) throws {
+        #expect(CardPage.isWeb(try #require(URL(string: address))) == isAllowed)
+    }
+}

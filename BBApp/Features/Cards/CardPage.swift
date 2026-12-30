@@ -51,6 +51,8 @@ final class CardPage: NSObject {
     @ObservationIgnored private let desk: CardDesk
     @ObservationIgnored private var look: Look
     @ObservationIgnored private var isReady = false
+    /// До этого времени страница агента молчит: иначе её скрипт засыпал бы вопросами.
+    @ObservationIgnored private var refusedUntil = Date.distantPast
 
     init(key: String, thread: String, message: String, look: Look, service: CardService, desk: CardDesk, block: @escaping () -> CardBlock) {
         self.key = key
@@ -139,7 +141,9 @@ final class CardPage: NSObject {
         case "focus": desk.focus()
         case "send": if let text = body["text"] as? String { desk.send(text) }
         case "copy": UIPasteboard.general.string = body["text"] as? String
-        case "openUrl": if let url = (body["url"] as? String).flatMap(URL.init(string:)) { open(url) }
+        case "openUrl":
+            guard let url = (body["url"] as? String).flatMap(URL.init(string:)) else { break }
+            if body["asks"] as? Bool == true { ask(url) } else { open(url) }
         case "openThread": if let id = body["threadId"] as? String { desk.open(.thread(id, message: nil)) }
         case "openFile": if let file = (body["target"] as? [String: Any]).flatMap(file) { desk.open(.file(file)) }
         case "save": try save(body)
@@ -164,14 +168,29 @@ final class CardPage: NSObject {
         desk.open(link)
     }
 
+    /// HTML агента может попросить открыть ссылку сам, без касания: решает человек, и адрес он видит целиком.
+    private func ask(_ url: URL) {
+        guard Self.isWeb(url), refusedUntil < .now, let top, !(top is UIAlertController) else { return }
+        let question = UIAlertController(title: "Открыть ссылку?", message: url.absoluteString, preferredStyle: .alert)
+        question.addAction(UIAlertAction(title: "Отмена", style: .cancel) { [weak self] _ in self?.refusedUntil = .now.addingTimeInterval(5) })
+        question.addAction(UIAlertAction(title: "Открыть", style: .default) { [weak self] _ in self?.open(url) })
+        top.present(question, animated: true)
+    }
+
+    static func isWeb(_ url: URL) -> Bool { ["http", "https"].contains(url.scheme?.lowercased()) && url.host()?.isEmpty == false }
+
+    private var top: UIViewController? {
+        var top = web.window?.rootViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
+    }
+
     /// Файл, который собрала сама карточка: таблица или картинка графика.
     private func save(_ body: [String: Any]) throws {
         guard let name = body["name"] as? String, let data = (body["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return }
         let safe = String(name.map { $0 == "/" || $0 == ":" ? "_" : $0 }.suffix(100))
         let file = URL.temporaryDirectory.appending(path: safe.isEmpty ? "file" : safe)
         try data.write(to: file, options: .atomic)
-        var top = web.window?.rootViewController
-        while let next = top?.presentedViewController { top = next }
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = web
         top?.present(sheet, animated: true)
@@ -185,13 +204,18 @@ extension CardPage: WKNavigationDelegate, WKUIDelegate {
         // Рамка внутри карточки может грузить своё, но уйти с самой страницы нельзя: ссылку откроет приложение.
         if action.targetFrame?.isMainFrame == false, action.navigationType != .linkActivated { return .allow }
         if isInside { return .allow }
-        if action.navigationType == .linkActivated { open(url) }
+        if action.navigationType == .linkActivated { follow(url, action) }
         return .cancel
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { open(url) }
+        if let url = action.request.url { follow(url, action) }
         return nil
+    }
+
+    /// Скрипт в рамке умеет нажать ссылку сам, и для WebKit это неотличимо от касания.
+    private func follow(_ url: URL, _ action: WKNavigationAction) {
+        if action.sourceFrame.isMainFrame { open(url) } else { ask(url) }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { fail(error.localizedDescription) }
