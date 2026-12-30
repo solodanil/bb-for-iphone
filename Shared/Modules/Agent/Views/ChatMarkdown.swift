@@ -1,5 +1,30 @@
 import Foundation
 
+/// Помнит последние записи. Когда места нет, забывается только то, к чему давно не обращались.
+struct RecentCache<Value> {
+    let limit: Int
+    private var recent: [String: Value] = [:]
+    private var older: [String: Value] = [:]
+
+    init(limit: Int) { self.limit = limit }
+
+    subscript(key: String) -> Value? {
+        mutating get {
+            if let value = recent[key] { return value }
+            guard let value = older[key] else { return nil }
+            self[key] = value
+            return value
+        }
+        set {
+            if recent.count >= limit, recent[key] == nil {
+                older = recent
+                recent = [:]
+            }
+            recent[key] = newValue
+        }
+    }
+}
+
 @MainActor
 enum ChatMarkdown {
     struct ListItem {
@@ -18,7 +43,7 @@ enum ChatMarkdown {
         case divider
     }
 
-    private static var inlineCache: [String: AttributedString] = [:]
+    private static var inlineCache = RecentCache<AttributedString>(limit: 400)
 
     static func inline(_ raw: String) -> AttributedString {
         if let cached = inlineCache[raw] { return cached }
@@ -26,7 +51,6 @@ enum ChatMarkdown {
             markdown: raw,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         )) ?? AttributedString(raw)
-        if inlineCache.count >= 400 { inlineCache.removeAll(keepingCapacity: true) }
         inlineCache[raw] = parsed
         return parsed
     }

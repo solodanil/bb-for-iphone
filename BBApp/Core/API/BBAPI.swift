@@ -42,8 +42,10 @@ final class BBAPI {
     func threads(archived: Bool = false, limit: Int = 1000) async throws -> [ThreadSummary] {
         let json = try await get("threads", ["archived": String(archived), "limit": String(limit)])
         guard let items = json.array else { throw APIError.invalidResponse }
-        return items.compactMap(ThreadSummary.init)
+        return await Self.summaries(items)
     }
+
+    @concurrent private nonisolated static func summaries(_ items: [JSONValue]) async -> [ThreadSummary] { items.compactMap(ThreadSummary.init) }
 
     func thread(_ id: String) async throws -> ThreadSummary {
         guard let thread = ThreadSummary(try await get("threads/\(id)")) else { throw APIError.invalidResponse }
@@ -82,18 +84,23 @@ final class BBAPI {
     }
 
     /// Раскладка, иконки и настоящие даты из плагина «Папки проектов». Без плагина список обходится проектами.
-    func folders() async throws -> ProjectFolders? {
-        async let layout = rpc("project-folders", "layout_get")
-        async let icons = try? rpc("project-folders", "icons_get")
-        async let activity = try? rpc("project-folders", "activity_get")
-        return try await ProjectFolders(["layout": layout, "icons": icons ?? [:], "activity": activity ?? [:]])
+    /// Если не пришли иконки или даты, остаются прежние, а `isWhole` говорит, что спросить нужно ещё раз.
+    func folders(known: ProjectFolders?) async throws -> (value: ProjectFolders?, isWhole: Bool) {
+        async let layout = rpc(ProjectFolders.plugin, "layout_get")
+        async let nextIcons = try? rpc(ProjectFolders.plugin, "icons_get")
+        async let nextActivity = try? rpc(ProjectFolders.plugin, "activity_get")
+        let icons = await nextIcons, activity = await nextActivity
+        let raw: JSONValue = ["layout": try await layout, "icons": icons ?? known?.raw["icons"] ?? [:], "activity": activity ?? known?.raw["activity"] ?? [:]]
+        return (await Self.folders(raw), icons != nil && activity != nil)
     }
 
-    func warmDetection() async throws { _ = try await rpc("project-folders", "detect_warm") }
+    @concurrent private nonisolated static func folders(_ raw: JSONValue) async -> ProjectFolders? { ProjectFolders(raw) }
+
+    func warmDetection() async throws { _ = try await rpc(ProjectFolders.plugin, "detect_warm") }
 
     /// К какому проекту относится текст нового треда. Отвечает быстрая модель на сервере.
     func detectProject(_ text: String) async throws -> ProjectDetection {
-        ProjectDetection(try await rpc("project-folders", "detect", ["text": .string(text)]))
+        ProjectDetection(try await rpc(ProjectFolders.plugin, "detect", ["text": .string(text)]))
     }
 
     /// Логотипы этих агентов. Чей не загрузился, останется с обычным значком.

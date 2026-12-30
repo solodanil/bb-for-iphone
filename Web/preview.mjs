@@ -30,7 +30,7 @@ const code = query.get("code") ?? (gallery && JSON.parse(await rpc("genui", "gal
 bbCard.look({ dark: query.has("dark"), scale: 1 });
 if (query.has("dark")) document.documentElement.style.background = "#1c1c1e";
 document.body.style.padding = "20px";
-bbCard.show({ key: "preview", threadId: thread, messageId: query.get("message") ?? "", draft: "", plugin: page ? null : plugin, block: code
+bbCard.show({ key: "preview", threadId: thread, messageId: query.get("message") ?? "", draft: "", height: Number(query.get("height")) || null, plugin: page ? null : plugin, block: code
   ? { kind: "fence", language: query.get("language") ?? "ui", code, index: 0, status: "closed" }
   : page ? { kind: "directive", name: "inline-vis", attributes: { file: page, source: "thread-storage" }, source: "" }
   : { kind: "directive", name: "ui", attributes: { id: query.get("ui") }, source: "" } });

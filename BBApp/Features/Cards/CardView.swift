@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Карточка в ленте. Страница живёт, только пока карточка рядом с экраном, дальше остаётся пустое место той же высоты.
+/// Карточка в ленте. Страница живёт, пока карточка рядом с экраном или в ней что-то начали, дальше остаётся пустое место той же высоты.
 struct CardView: View {
     @Environment(AppModel.self) private var model
     @Environment(CardDesk.self) private var desk
@@ -30,6 +30,7 @@ struct CardView: View {
             } action: { isNear = $0 }
             .growsAboveScreen()
             .onChange(of: isNear, initial: true) { mount() }
+            .onChange(of: page?.isTouched) { mount() }
             .onChange(of: block, initial: true) {
                 latest.block = block
                 page?.show()
@@ -83,7 +84,7 @@ struct CardView: View {
 
     private func mount() {
         guard isNear else {
-            if page?.isExpanded != true, page?.diagram == nil, page?.problem == nil { page = nil }
+            if page?.isExpanded != true, page?.diagram == nil, page?.problem == nil, page?.isTouched != true { page = nil }
             return
         }
         guard page == nil, plain == nil, !hasFailed else { return }

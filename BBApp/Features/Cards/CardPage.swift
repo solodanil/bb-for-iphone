@@ -11,6 +11,18 @@ final class CardDesk {
     @ObservationIgnored var send: (String) -> Void = { _ in }
     @ObservationIgnored var open: (ChatLink) -> Void = { _ in }
     @ObservationIgnored private let pages = NSHashTable<CardPage>.weakObjects()
+    /// Карточки, которых касались, последняя в конце.
+    @ObservationIgnored private var touched: [Touched] = []
+    /// Страница занимает десятки мегабайт, поэтому вдали от экрана живут только несколько последних.
+    static let touchedLimit = 4
+
+    private struct Touched { weak var page: CardPage? }
+
+    func touch(_ page: CardPage) {
+        touched = touched.filter { $0.page != nil && $0.page !== page } + [Touched(page: page)]
+        page.isTouched = true
+        if touched.count > Self.touchedLimit { touched.removeFirst().page?.isTouched = false }
+    }
 
     func add(_ page: CardPage) { pages.add(page) }
 
@@ -38,10 +50,13 @@ final class CardPage: NSObject {
     }
 
     let key: String
-    private(set) var height: CGFloat?
+    private var size = CardHeight()
+    var height: CGFloat? { size.shown }
     /// Внутри карточки открылось окно, ему нужен весь экран.
     private(set) var isExpanded = false
     private(set) var problem: String?
+    /// В карточке что-то нажали или ввели: закрыть страницу значило бы это потерять.
+    fileprivate(set) var isTouched = false
     /// Схема, которую открыли на весь экран.
     var diagram: Diagram?
 
@@ -53,6 +68,7 @@ final class CardPage: NSObject {
     @ObservationIgnored private let desk: CardDesk
     @ObservationIgnored private var look: Look
     @ObservationIgnored private var isReady = false
+    @ObservationIgnored private var settling: Task<Void, Never>?
     /// До этого времени страница агента молчит: иначе её скрипт засыпал бы вопросами.
     @ObservationIgnored private var refusedUntil = Date.distantPast
 
@@ -78,6 +94,11 @@ final class CardPage: NSObject {
         web.allowsLinkPreview = false
         web.navigationDelegate = self
         web.uiDelegate = self
+        // Касания внутри страницы агента самой карточке не видны, поэтому за ними следит приложение.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(touch))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        web.addGestureRecognizer(tap)
         #if DEBUG
         web.isInspectable = true
         #endif
@@ -87,6 +108,7 @@ final class CardPage: NSObject {
 
     private func load() {
         isReady = false
+        size.load(expecting: height ?? CardHeights[key])
         web.load(URLRequest(url: URL(string: "\(CardScheme.name)://app/card.html")!))
     }
 
@@ -112,6 +134,7 @@ final class CardPage: NSObject {
                 let plugin = block.needsPlugin ? try await service.cardPlugin() : nil
                 let card: JSONValue = [
                     "key": .string(key), "threadId": .string(thread), "messageId": .string(message), "draft": .string(desk.draft), "block": block.json,
+                    "height": CardHeights[key].map { .double(Double($0)) } ?? .null,
                     "plugin": plugin.map { ["id": .string(CardPlugin.id), "js": .string($0.js), "css": $0.css.map { .string($0) } ?? .null] } ?? .null,
                 ]
                 run("bbCard.show(card)", ["card": card.foundation])
@@ -119,6 +142,12 @@ final class CardPage: NSObject {
                 fail((error as? APIError)?.message ?? error.localizedDescription)
             }
         }
+    }
+
+    @objc private func touch() {
+        // В схему ничего не введёшь.
+        if case .fence("mermaid", _, _, _) = block() { return }
+        desk.touch(self)
     }
 
     private func fail(_ message: String) { problem = message }
@@ -130,9 +159,8 @@ final class CardPage: NSObject {
             showLook()
             show()
         case "height":
-            guard !isExpanded, let next = (body["height"] as? NSNumber)?.doubleValue, next > 0, next != height.map(Double.init) else { break }
-            height = next
-            CardHeights[key] = next
+            guard !isExpanded, let next = (body["height"] as? NSNumber)?.doubleValue, next > 0 else { break }
+            resize(to: next)
         case "expand":
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -141,6 +169,7 @@ final class CardPage: NSObject {
         case "draft":
             guard let text = body["text"] as? String else { break }
             desk.write(text)
+        case "input": touch()
         case "focus": desk.focus()
         case "send": if let text = body["text"] as? String { desk.send(text) }
         case "copy": UIPasteboard.general.string = body["text"] as? String
@@ -155,6 +184,23 @@ final class CardPage: NSObject {
         }
         return nil
     }
+
+    private func resize(to next: CGFloat) {
+        guard size.report(next) else {
+            settling?.cancel()
+            settling = nil
+            return remember()
+        }
+        guard settling == nil else { return }
+        settling = Task { [weak self] in
+            guard (try? await Task.sleep(for: CardHeight.patience)) != nil, let self else { return }
+            settling = nil
+            size.settle()
+            remember()
+        }
+    }
+
+    private func remember() { if height != CardHeights[key] { CardHeights[key] = height } }
 
     private func file(_ target: [String: Any]) -> RemoteFile? {
         guard let path = target["path"] as? String else { return nil }
@@ -200,6 +246,10 @@ final class CardPage: NSObject {
     }
 }
 
+extension CardPage: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 extension CardPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
@@ -227,6 +277,7 @@ extension CardPage: WKNavigationDelegate, WKUIDelegate {
     /// Система забрала память у страницы: рисуем её заново, выбранное карточка помнит сама.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isExpanded = false
+        isTouched = false
         load()
     }
 }

@@ -71,6 +71,15 @@ struct ThreadTreeTests {
         #expect(rows.map(\.depth) == [0, 0, 0, 0, 1, 2, 2, 3, 2])
     }
 
+    @Test func everyThreadIsEitherFreshOrStale() {
+        // Ждущий ответа не устаревает, сколько бы ни ждал.
+        let threads = (0..<12).map { thread("t\($0)", hoursAgo: Double($0) * 24, $0 == 11 ? ["hasPendingInteraction": true] : [:]) }
+        let rows = rows(threads, toggled: ["recent", "folder:f", "project:p1", "more:p1", "stale:p1"])
+        let ids = rows.map(\.id).filter { $0.contains("p1") || $0.hasPrefix("t:") }
+        #expect(ids == ["project:p1", "t:t0", "t:t1", "t:t2", "t:t3", "t:t4", "t:t5", "t:t6", "t:t7", "t:t11", "more:p1", "stale:p1", "t:t8", "t:t9", "t:t10"])
+        #expect(rows.contains { $0.kind == .fold(title: "Старше 7 дней, 3", isOpen: true) })
+    }
+
     @Test func subthreadsPutUrgentFirstAndKeepNesting() {
         let family = Subthreads(of: "a", in: [
             thread("a"), thread("готов", hoursAgo: 0.1, ["parentThreadId": "a", "lastReadAt": 0]), thread("работает", hoursAgo: 3, ["parentThreadId": "a", "status": "active"]),

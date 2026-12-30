@@ -2,6 +2,7 @@ import Foundation
 
 /// Раскладка плагина «Папки проектов»: те же папки, порядок и иконки, что в боковой панели bb.
 nonisolated struct ProjectFolders: Hashable, Sendable {
+    static let plugin = "project-folders"
     static let root = "root"
 
     struct Folder: Hashable, Sendable {
@@ -76,6 +77,26 @@ nonisolated struct ProjectFolders: Hashable, Sendable {
         guard let record = activity[thread.id], thread.updatedAt <= record.seen else { return thread.updatedAt }
         return record.at
     }
+}
+
+/// Когда просить проекты, папки и иконки. Меняются они редко, и об этом приходит событие, а весят почти треть всего списка.
+nonisolated struct ProjectsRefresh: Sendable {
+    /// На случай, если событие прошло мимо.
+    static let pause: TimeInterval = 300
+    static let retry: TimeInterval = 10
+
+    private var next = Date.distantPast
+
+    mutating func need() { next = .distantPast }
+
+    /// Пора ли спросить сейчас. Событие, которое придёт, пока едет ответ, попросит ещё раз.
+    mutating func begin(at now: Date) -> Bool {
+        guard now >= next else { return false }
+        next = now.addingTimeInterval(Self.pause)
+        return true
+    }
+
+    mutating func failed(at now: Date) { next = min(next, now.addingTimeInterval(Self.retry)) }
 }
 
 /// Папка проекта на одной из машин.

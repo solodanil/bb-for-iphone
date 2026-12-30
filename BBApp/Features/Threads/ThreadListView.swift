@@ -10,6 +10,11 @@ struct ThreadListView: View {
     @Binding var isSearching: Bool
     @Binding var revealed: String?
     @State private var sheet: Sheet?
+    @State private var assembled = Assembled()
+    @Environment(\.isCovered) private var isCovered
+
+    /// Последние собранные строки. Класс, чтобы запись во время сборки экрана не вызывала новую.
+    private final class Assembled { var rows: [ThreadListRow]? }
 
     let open: (ThreadSummary) -> Void
     let showChat: () -> Void
@@ -57,8 +62,17 @@ struct ThreadListView: View {
         }
     }
 
-    private var list: some View {
+    /// Под открытым чатом список не виден, а треды меняются каждую секунду: остаются прежние строки. Свайп к списку соберёт их заново.
+    private var rows: [ThreadListRow] {
+        if isCovered, let rows = assembled.rows { return rows }
         let rows = ThreadTree(threads: model.threads, projects: model.projects, folders: model.folders, toggled: toggled).rows()
+        // До первого ответа сервера список ещё собирается по частям.
+        assembled.rows = model.hasLoadedList ? rows : nil
+        return rows
+    }
+
+    private var list: some View {
+        let rows = rows
         return List {
             Group {
                 pageRow("Сегодня", icon: "ui-today", page: .today).padding(.top, 8)
@@ -75,6 +89,8 @@ struct ThreadListView: View {
             .listRowBackground(Color.clear)
         }
         .listStyle(.plain)
+        // Накопившееся под чатом встаёт сразу, а не едет на глазах.
+        .transaction(value: isCovered) { $0.animation = nil }
         .environment(\.defaultMinListRowHeight, 0)
         .scrollContentBackground(.hidden)
         .contentMargins(.bottom, 96, for: .scrollContent)
@@ -98,7 +114,7 @@ struct ThreadListView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .refreshable { model.refreshList() }
+        .refreshable { model.refreshList(withProjects: true) }
         .gesture(RowSwipeGuard())
         // Кнопки назад нет, есть свайп; с VoiceOver в чат возвращает жест «назад».
         .accessibilityAction(.escape, showChat)
@@ -233,7 +249,7 @@ struct ThreadListView: View {
     }
 
     @ViewBuilder private var placeholder: some View {
-        if model.threads.isEmpty {
+        if !isCovered, model.threads.isEmpty {
             if model.hasLoadedList {
                 VStack(spacing: 6) {
                     Text("Тредов пока нет").font(.bb(.title2, .semibold)).foregroundStyle(BBColor.text)
@@ -244,7 +260,7 @@ struct ThreadListView: View {
             } else if let error = model.listError {
                 VStack(spacing: 16) {
                     Text(error.message).font(.bb(.body)).foregroundStyle(BBColor.secondary)
-                    Button("Повторить") { model.refreshList() }.font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
+                    Button("Повторить") { model.refreshList(withProjects: true) }.font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
                 }
             } else {
                 WorkingMark()

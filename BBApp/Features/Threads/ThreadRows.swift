@@ -133,7 +133,8 @@ nonisolated struct ThreadTree {
             if fresh.count > ThreadTree.threadsPerProject {
                 rows.append(more(key, hidden: fresh.count - ThreadTree.threadsPerProject, expanded: expanded, depth: depth))
             }
-            let stale = all.filter { !fresh.contains($0) }
+            let freshIds = Set(fresh.map(\.id))
+            let stale = all.filter { !freshIds.contains($0.id) }
             guard !stale.isEmpty else { return }
             let staleKey = "stale:" + project
             let isOpen = tree.toggled.contains(staleKey)

@@ -142,6 +142,19 @@ struct ChatLinkTests {
         #expect(PullSummary(["title": "А", "state": "?"]) == nil)
     }
 
+    @MainActor @Test func cacheForgetsOnlyWhatIsNotUsed() {
+        var cache = RecentCache<Int>(limit: 3)
+        cache["нужное"] = 0
+        var kept: [Int?] = []
+        for index in 1...20 {
+            cache["\(index)"] = index
+            kept.append(cache["нужное"])
+        }
+        #expect(kept.allSatisfy { $0 == 0 }, "к нему обращаются, значит, оно остаётся")
+        let last = cache["20"], first = cache["1"]
+        #expect(last == 20 && first == nil)
+    }
+
     @MainActor @Test func markdownReadsThem() {
         let line = ChatMarkdown.inline(markdown("Это @thread:thr_abc и https://a.ru/b_c"))
         #expect(String(line.characters) == "Это Ревью [PR] и https://a.ru/b_c")
@@ -256,6 +269,60 @@ struct CodeInkTests {
     @Test(arguments: [("https://bb.dev/a", true), ("HTTP://bb.dev", true), ("tel:112", false), ("bb-card://app/card.html", false), ("javascript:alert(1)", false)])
     func agentPageOpensOnlyWebAddresses(address: String, isAllowed: Bool) throws {
         #expect(CardPage.isWeb(try #require(URL(string: address))) == isAllowed)
+    }
+}
+
+@MainActor struct CardDeskTests {
+    @Test func onlyLastTouchedCardsStayAwayFromTheScreen() {
+        let desk = CardDesk()
+        let pages = (0...CardDesk.touchedLimit).map { index in
+            CardPage(key: "\(index)", thread: "t", message: "m", look: .init(isDark: false, scale: 1), service: CardService { throw APIError.signedOut }, desk: desk) {
+                .fence(language: "ui", code: "", index: index, status: .closed)
+            }
+        }
+        #expect(!pages.contains { $0.isTouched })
+        for page in pages.dropLast() { desk.touch(page) }
+        desk.touch(pages[0])
+        desk.touch(pages[CardDesk.touchedLimit])
+        #expect(pages.map(\.isTouched) == [true, false, true, true, true], "первой касались снова, поэтому уходит вторая")
+    }
+}
+
+struct CardHeightTests {
+    /// Что показано после каждого сообщения страницы и ждём ли ещё.
+    private func shown(_ height: inout CardHeight, _ reports: [CGFloat]) -> [CGFloat?] {
+        reports.map { next in
+            let waits = height.report(next)
+            #expect(waits == (height.shown != next))
+            return height.shown
+        }
+    }
+
+    @Test func loadingPageKeepsItsFormerHeight() {
+        var height = CardHeight()
+        height.load(expecting: 500)
+        #expect(height.shown == nil)
+        // Доросла, и дальше меняется сама карточка: её слушаем сразу.
+        let steps = shown(&height, [224, 520, 300])
+        #expect(steps == [500, 520, 300])
+    }
+
+    @Test func shorterCardIsBelievedInTheEnd() {
+        var height = CardHeight()
+        height.load(expecting: 500)
+        let loading = shown(&height, [100, 260])
+        #expect(loading == [500, 500])
+        height.settle()
+        #expect(height.shown == 260)
+        let next = shown(&height, [200])
+        #expect(next == [200])
+    }
+
+    @Test func newCardGrowsAtOnce() {
+        var height = CardHeight()
+        height.load(expecting: nil)
+        let steps = shown(&height, [80, 120])
+        #expect(steps == [80, 120])
     }
 }
 

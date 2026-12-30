@@ -45,25 +45,47 @@ function enlarge(svg: SVGSVGElement): void {
   tell("diagram", { svg: svg.outerHTML, width, height });
 }
 
-export function Diagram({ code }: { code: string }) {
+/** Пока ответ дописывается, схема перерисовывается не чаще: кусков приходит несколько в секунду, а рисунок тяжёлый. */
+const PAUSE_WHILE_STREAMING = 500;
+
+export function Diagram({ code, isStreaming = false, remembered }: { code: string; isStreaming?: boolean; remembered?: number | undefined }) {
   const id = "diagram-" + useId().replace(/\W/g, "");
   const frame = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const [svg, setSvg] = useState<string>();
+  // Готовая схема уже была на экране: пока она рисуется снова, её текст занимает столько же места.
+  const [held, setHeld] = useState(remembered);
   const [isDark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
     const observer = new MutationObserver(() => setDark(document.documentElement.classList.contains("dark")));
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => observer.disconnect();
   }, []);
+  const last = useRef({ asked: "", at: -Infinity, number: 0, shown: 0 });
   useEffect(() => {
-    let isCurrent = true;
-    // Пока схема недописана или в ней ошибка, остаётся то, что уже нарисовано, или сам текст.
-    draw(id, code, isDark).then((next) => isCurrent && setSvg(next), () => undefined);
-    return () => {
-      isCurrent = false;
+    const state = last.current, asked = `${isDark} ${code}`;
+    // Ответ закончился, а его последний кусок уже нарисован или рисуется.
+    if (state.asked === asked) return;
+    const start = () => {
+      const number = ++state.number;
+      state.asked = asked;
+      state.at = performance.now();
+      // Пока схема недописана или в ней ошибка, остаётся то, что уже нарисовано, или сам текст.
+      draw(id, code, isDark).then(
+        (next) => {
+          // Рисунок мог опоздать к более новому, но не к более новому куску текста.
+          if (number < state.shown) return;
+          state.shown = number;
+          setSvg(next);
+        },
+        () => setHeld(undefined),
+      );
     };
-  }, [id, code, isDark]);
-  if (svg === undefined) return <pre className="bb-code">{code}</pre>;
+    const wait = isStreaming ? state.at + PAUSE_WHILE_STREAMING - performance.now() : 0;
+    if (wait <= 0) return start();
+    const timer = setTimeout(start, wait);
+    return () => clearTimeout(timer);
+  }, [id, code, isDark, isStreaming]);
+  if (svg === undefined) return <pre className="bb-code" style={held === undefined ? undefined : { height: held, overflow: "hidden" }}>{code}</pre>;
   const press = ({ target }: MouseEvent) => {
     // У ссылок и у узлов с подробностями из genui касание своё.
     if (target instanceof Element && target.closest("a, [data-genui-node]") === null) button.current?.click();
