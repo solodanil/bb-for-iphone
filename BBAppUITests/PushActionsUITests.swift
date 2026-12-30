@@ -31,12 +31,12 @@ final class PushActionsUITests: PushTestCase {
         system.buttons["Разрешить"].tap()
         try await expect("allow_once")
 
-        // Команда не поместилась: разрешить её отсюда нельзя.
+        // Команда не поместилась: об этом сказано, но разрешить её можно и отсюда.
         try await mock("ask-long-thr_vlog")
         try await push("pending-interaction", "thr_vlog")
         try await expand("Здесь не всё")
         XCTAssertTrue(system.buttons["Отклонить"].waitForExistence(timeout: 10))
-        XCTAssertFalse(system.buttons["Разрешить"].exists)
+        XCTAssertTrue(system.buttons["Разрешить"].exists)
         shot("a3-long")
         // Пока уведомление открыто, ответили с компьютера.
         try await mock("unask-thr_vlog")

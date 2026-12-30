@@ -80,9 +80,9 @@ struct PushCardTests {
     }
 
     @Test(arguments: [String(repeating: "a", count: 600), Array(repeating: "ls", count: 20).joined(separator: "\n")])
-    func neverAsksToAllowWhatIsNotShown(_ text: String) throws {
+    func longCommandCanBeAllowedButSaysItIsCut(_ text: String) throws {
         let card = PushCard(try interaction(command(text)))
-        #expect(card.buttons == [.deny])
+        #expect(card.buttons == [.allow, .deny])
         #expect(card.body.contains("Здесь не всё"))
     }
 
@@ -123,11 +123,11 @@ struct PushCardTests {
         #expect(card.buttons.isEmpty)
     }
 
-    @Test(arguments: [0, 2]) func neverAsksToAllowHiddenParameters(_ hidden: Int) throws {
+    @Test(arguments: [0, 2]) func hiddenParametersCanBeAllowedButAreMentioned(_ hidden: Int) throws {
         let card = PushCard(try interaction(["kind": "provider-codex/mcp-elicitation", "title": "sheets", "data": [
             "kind": "tool_approval", "serverName": "sheets", "message": "Записать?", "toolName": "append_rows", "omittedParamCount": .int(hidden),
         ]]))
-        #expect(card.buttons == (hidden == 0 ? [.allow, .deny] : [.deny]))
+        #expect(card.buttons == [.allow, .deny])
         #expect(card.body.contains("Здесь не всё") == (hidden > 0))
     }
 }
