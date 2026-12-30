@@ -175,7 +175,8 @@ struct Composer: View {
         }
     }
 
-    private static let maxPhotos = 10
+    /// Своего предела у bb нет. Этот — чтобы не поставить в загрузку всю галерею.
+    private static let maxPhotos = 50
 
     private struct DraftFile: Identifiable {
         let id: String
