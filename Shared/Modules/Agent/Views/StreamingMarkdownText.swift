@@ -165,7 +165,9 @@ private struct PlainCodeBlock: View {
             }
             .padding(.leading, 16)
             ScrollView(.horizontal) {
-                Text(CodeInk.text(text, language: name))
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(Array(CodeInk.text(text, language: name).slices(of: 4000).enumerated()), id: \.offset) { Text($1) }
+                }
                     .font(.footnote.monospaced())
                     .lineSpacing(3)
                     .fixedSize(horizontal: true, vertical: false)

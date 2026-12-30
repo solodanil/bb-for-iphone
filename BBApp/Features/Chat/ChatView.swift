@@ -708,11 +708,14 @@ struct UserBubble: View {
         var names = model.chatNames
         names.isNarrow = true
         let content = ChatLinks.plain(text, names: names).dressed
-        return MentionText(content: content)
+        let leading = content.hasMentions ? 7 : BBLeading.prose
+        return VStack(alignment: .leading, spacing: leading) {
+            ForEach(Array(content.slices(of: 700, longest: 2000).enumerated()), id: \.offset) { MentionText(content: $1) }
+        }
             .environment(\.mentionFill, BBColor.background)
             .loadsMentions(in: text)
             .tint(BBColor.text)
-            .font(.bb(.body)).lineSpacing(content.hasMentions ? 7 : BBLeading.prose)
+            .font(.bb(.body)).lineSpacing(leading)
             .foregroundStyle(BBColor.text)
             .padding(.horizontal, 16)
             .padding(.vertical, 11)

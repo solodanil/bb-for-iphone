@@ -106,6 +106,30 @@ extension AttributedString {
     var hasMentions: Bool { runs[\.link].contains { link, _ in link.flatMap(Mention.init) != nil } }
 }
 
+nonisolated extension AttributedString {
+    /// Куски для отдельных Text. Один слой не бывает выше 16384 пикселей: текст длиннее этого iOS не рисует вовсе, остаётся пустое место.
+    /// Режем по переводам строк, сам перевод на стыке пропадает. Абзац длиннее `longest` делим по пробелу, но не внутри ссылки.
+    func slices(of size: Int, longest: Int = .max) -> [AttributedString] {
+        // Короткая строка занимает столько же места, сколько полная.
+        let lineWeight = 25
+        var slices: [AttributedString] = []
+        var start = startIndex, weight = 0, previous: Character?
+        for index in characters.indices {
+            let character = characters[index], next = characters.index(after: index)
+            weight += character.isNewline ? lineWeight : 1
+            // Пустая строка остаётся в начале следующего куска: в конце её высота ненадёжна.
+            let isLineEnd = character.isNewline && previous?.isNewline == false && weight >= size
+            let isForced = character == " " && weight >= longest && runs[index].link == nil
+            if isLineEnd || isForced, next < endIndex {
+                slices.append(AttributedString(self[start..<index]))
+                (start, weight) = (next, 0)
+            }
+            previous = character
+        }
+        return slices + [AttributedString(self[start...])]
+    }
+}
+
 private nonisolated struct TailAttribute: TextAttribute {}
 
 private nonisolated struct MentionAttribute: TextAttribute {
