@@ -36,6 +36,14 @@ struct WidgetPayloadTests {
         #expect(payload.face(at: at(11))?.title == "Позже")
     }
 
+    @Test func savedAnswerGetsOld() {
+        var saved = payload([WidgetState(at: noon, face: bus(5))], refreshIn: 60)
+        #expect(!saved.isOld(at: at(59), isCached: true) && saved.isOld(at: at(60), isCached: true))
+        #expect(!saved.isOld(at: at(61), isCached: false), "свежий ответ не бледнеет, даже если iOS обновит виджет позже")
+        saved.isStale = true
+        #expect(saved.isOld(at: noon, isCached: false), "плагин сам не получил новых данных")
+    }
+
     @Test func rejectsAnswerWithoutStates() {
         #expect(WidgetPayload(["id": "a", "name": "А", "entries": []]) == nil)
         #expect(WidgetInfo.list(["widgets": [["id": "a", "name": "А"], ["id": "b"]]]).map(\.id) == ["a"])

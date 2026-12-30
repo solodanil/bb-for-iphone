@@ -54,6 +54,9 @@ nonisolated struct WidgetPayload: Hashable, Sendable {
     /// Свежие данные получить не вышло, показаны прошлые.
     var isStale: Bool
 
+    /// Верить показанному уже нельзя. Сохранённый ответ стареет, когда приходит время его обновить.
+    func isOld(at date: Date, isCached: Bool) -> Bool { isStale || isCached && date >= refreshAt }
+
     func face(at date: Date) -> WidgetFace? { (states.last { $0.at <= date } ?? states.first)?.face }
 }
 
