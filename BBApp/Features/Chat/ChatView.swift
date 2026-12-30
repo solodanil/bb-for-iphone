@@ -216,6 +216,7 @@ struct ChatView: View {
         }
         .onChange(of: model.visit, initial: true) { settle(proxy) }
         .onChange(of: store.isFresh) { settle(proxy) }
+        .onChange(of: store.hasLatestAnswer) { settle(proxy) }
         // containerSize уже без шапки и поля ввода; 36 — отступы ленты сверху и снизу.
         .onScrollGeometryChange(for: CGFloat.self) { max(0, $0.containerSize.height - 36) } action: { viewport = $1 }
         .overlay { if feed.items.isEmpty, outgoing.isEmpty { placeholder } }
@@ -299,8 +300,8 @@ struct ChatView: View {
             return
         }
         guard visit.isUnread else { return settledVisit = visit.number }
-        // В копии с диска нового ответа ещё нет, ждём сервер внизу.
-        guard store.isFresh else { return }
+        // В старой копии с диска нового ответа ещё нет, ждём сервер внизу.
+        guard store.hasLatestAnswer else { return }
         settledVisit = visit.number
         // Метки начала есть только после последнего вопроса. Нет там ответа, значит, важнее низ.
         let items = feed.items

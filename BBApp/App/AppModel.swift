@@ -62,6 +62,8 @@ final class AppModel {
     @ObservationIgnored private var isActive = false
     /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
     @ObservationIgnored private var sleptAt: Date? = .now
+    /// Держит свежими ленты тредов, которые скорее всего откроют следующими.
+    @ObservationIgnored private var warmer: TimelineWarmer?
     @ObservationIgnored private var cachedList: Task<Void, Never>?
     @ObservationIgnored private var drafts: [String: String] = [:]
     /// Растёт, когда в черновики вернулся неотправленный ответ: открытый чат перечитывает поле ввода.
@@ -167,6 +169,8 @@ final class AppModel {
             realtime = nil
             listRefresh?.cancel()
             listRefresh = nil
+            warmer?.stop()
+            warmer = nil
             api = nil
             device = nil
             push.signedOut()
@@ -177,6 +181,14 @@ final class AppModel {
         shareAccess(next)
         let api = BBAPI(server: next.server, sessions: sessions)
         self.api = api
+        let cache = cache
+        warmer?.stop()
+        warmer = TimelineWarmer(source: .init(
+            latest: { try await api.timeline(thread: $0, after: $1) },
+            cached: { await cache.timeline(thread: $0) },
+            save: { await cache.save(timeline: $0, thread: $1) },
+            isOpen: { [weak self] in self?.timeline?.threadId == $0 }
+        ))
         let realtime = RealtimeClient { URLSessionSocket(request: try await api.socketRequest()) }
         realtime.onEvent = { [weak self] in self?.handle($0) }
         realtime.onConnect = { [weak self] in self?.connected() }
@@ -233,6 +245,7 @@ final class AppModel {
             // Запрос, который застанет сон, задержал бы свежий список.
             listRefresh?.cancel()
             listRefresh = nil
+            warmer?.stop()
             dictation.interrupt()
             realtime?.suspend()
             timeline?.flush()
@@ -335,7 +348,7 @@ final class AppModel {
             noteTag: { [weak realtime] in realtime?.noteTimelineTag(thread: $0, tag: $1) },
             cached: { await cache.timeline(thread: $0) },
             save: { await cache.save(timeline: $0, thread: $1) }
-        ))
+        ), hasWarmCopy: warmer?.holds(thread) == true)
         timeline = store
         interactions = InteractionStore(threadId: thread.id, started: started, source: .init(
             load: { try await api.interactions(thread: $0) },
@@ -871,6 +884,7 @@ final class AppModel {
                 markRead(thread)
             }
             isListOutdated = false
+            if isActive { warmer?.warm(next) }
             await push.clear(Set(next.filter { !$0.isUnread }.map(\.id)), deliveredBefore: asked)
             loadAgentLogos(api)
             await cache.save(threads: next)

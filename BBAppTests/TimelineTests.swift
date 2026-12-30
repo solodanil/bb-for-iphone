@@ -111,7 +111,7 @@ struct TimelineStoreTests {
 
         init(_ latest: TimelineWindow) { self.latest = latest }
 
-        func store() -> TimelineStore {
+        func store(hasWarmCopy: Bool = false) -> TimelineStore {
             TimelineStore(threadId: "thr", source: .init(
                 latest: { [unowned self] _, tag in
                     requests += 1
@@ -130,7 +130,7 @@ struct TimelineStoreTests {
                 noteTag: { _, _ in },
                 cached: { [unowned self] _ in cached },
                 save: { [unowned self] window, _ in saved = window }
-            ))
+            ), hasWarmCopy: hasWarmCopy)
         }
     }
 
@@ -198,6 +198,27 @@ struct TimelineStoreTests {
         store.reload()
         try await until { store.isFresh }
         #expect(text(store) == "новое")
+    }
+
+    /// Обновлённая заранее копия уже знает последний ответ: чат встаёт на него, не дожидаясь сервера.
+    @Test func warmCopyHasLatestAnswer() async throws {
+        for isWarm in [true, false] {
+            let server = FakeServer(window("a", seq: 1, text: "раз"))
+            server.cached = server.latest
+            server.holdsRequests = true
+            let store = server.store(hasWarmCopy: isWarm)
+            #expect(!store.hasLatestAnswer)
+            await store.open()
+            #expect(store.hasLatestAnswer == isWarm)
+            #expect(!store.isFresh)
+            // После сна о последнем ответе снова ничего не известно.
+            store.markStale()
+            #expect(!store.hasLatestAnswer)
+            try await until { server.gate != nil }
+            server.gate?.resume()
+            // Запрос ещё обращается к серверу: отпускать его рано.
+            try await Task.sleep(for: .milliseconds(20))
+        }
     }
 
     @Test func asksOnlyForChanges() async throws {
