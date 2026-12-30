@@ -104,6 +104,7 @@ struct Composer: View {
                 // Микрофон проявляется на своём месте, а не догоняет растущую рамку.
                 .geometryGroup()
             }
+            .gesture(CaretDragGuard(isEditing: isFocused.wrappedValue && !text.isEmpty))
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         // Пока рамка растёт, новая строка выезжает из-под её края.
@@ -289,6 +290,7 @@ struct Composer: View {
                 .background { PasteCatcher(isEnabled: allowsFiles) { attach($0) }.accessibilityHidden(true) }
                 .animation(nil, value: form)
                 .accessibilityIdentifier("composer")
+                .background { CaretRoom().accessibilityHidden(true) }
             // Подсказка стоит ровно там, где потом окажется текст, поэтому при вставке ничего не сдвигается.
             if let ghost {
                 GhostText(text: ghost, progress: pull)

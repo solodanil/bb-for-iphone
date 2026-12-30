@@ -28,7 +28,7 @@ struct DecisionsView: View {
                         } else {
                             Button { withAnimation(.smooth(duration: 0.25)) { opened = decision.id } } label: {
                                 HStack(spacing: 10) {
-                                    TwoLines(title: decision.questions[0].prompt, note: decision.hint)
+                                    TwoLines(title: decision.questions[0].title, note: decision.hint)
                                     Icon("ui-down", size: 16).foregroundStyle(BBColor.tertiary)
                                 }
                                 .pageCard()
@@ -43,7 +43,7 @@ struct DecisionsView: View {
                         PageRows(items: list.recent) { decision in
                             Button { open(decision.threadId) } label: {
                                 VStack(alignment: .leading, spacing: 10) {
-                                    ForEach(Array(zip(decision.questions, decision.outcomes).enumerated()), id: \.offset) { TwoLines(title: $1.0.prompt, note: $1.1) }
+                                    ForEach(Array(zip(decision.questions, decision.outcomes).enumerated()), id: \.offset) { TwoLines(title: $1.0.title, note: $1.1) }
                                 }
                                 .padding(.vertical, 11)
                                 .contentShape(.rect)
@@ -63,6 +63,9 @@ struct DecisionsView: View {
 
 private struct DecisionCard: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.chatRoutes) private var routes
+    @State private var gallery = PictureGallery()
+    @State private var opener = ChatLinkOpener()
     let decision: Decision
 
     private var form: DecisionForm { model.pages.form(for: decision) }
@@ -70,12 +73,13 @@ private struct DecisionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let context = decision.context { Text(context).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
+            if let context = decision.context { QuestionText(text: context, isMarkdown: true).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
             ForEach(decision.questions) { question in
                 if question != decision.questions.first { BBColor.line.frame(height: 1) }
-                Text(question.prompt).font(.bb(.title3, .semibold)).foregroundStyle(BBColor.text)
+                QuestionText(text: question.prompt, isMarkdown: question.isMarkdown).font(.bb(.title3, .semibold)).foregroundStyle(BBColor.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
+                QuestionPictures(pictures: question.pictures)
                 VStack(spacing: 0) { PageRows(items: question.options) { option($0, question) } }
                 CommentField(key: "decision-\(decision.id)-\(question.id)", text: comment(question))
             }
@@ -85,24 +89,22 @@ private struct DecisionCard: View {
         .disabled(isSending)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("decision")
+        .showsPictures(decision.questions.flatMap(\.allPictures), in: gallery)
+        // Те же ссылки, что в чате: тред и файл открываются в приложении, остальное в браузере.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let link = ChatLink(url, thread: decision.threadId, environment: nil, server: model.server) else { return .discarded }
+            opener.open(link, model, routes)
+            return .handled
+        })
+        .opensChatLinks(opener)
     }
 
     private func option(_ option: PendingInteraction.Option, _ question: PendingInteraction.Question) -> some View {
-        let isSelected = form.choices[question.id] == option.value
-        return Button {
+        ChoiceRow(option: option, isSelected: form.choices[question.id] == option.value, isMultiple: false, isMarkdown: question.isMarkdown) {
             var next = form
             next.toggle(option.value, in: question.id)
             model.pages.forms[decision.id] = next
-        } label: {
-            HStack(alignment: .top, spacing: 12) {
-                Circle().strokeBorder(isSelected ? BBColor.text : BBColor.tertiary, lineWidth: isSelected ? 7 : 1.5).frame(width: 22, height: 22)
-                TwoLines(title: option.label, note: option.detail)
-            }
-            .padding(.vertical, 12)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private func comment(_ question: PendingInteraction.Question) -> Binding<String> {

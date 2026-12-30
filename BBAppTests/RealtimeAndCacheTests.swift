@@ -203,6 +203,15 @@ struct ChatItemTests {
         #expect(feed.live == .init(title: "Собирает", startedAt: Date(timeIntervalSince1970: 5)))
     }
 
+    @Test func feedKnowsThatTheAgentWasStopped() {
+        let stop = row("3", ["kind": "system", "systemKind": "operation", "operationKind": "thread-interrupted", "title": "Stopped manually"])
+        func isStopped(_ rows: [TimelineRow]) -> Bool { ChatFeed(rows: rows, isWorking: false).isStopped }
+        #expect(!isStopped([user("1", "Собери"), reply("2", "Начинаю")]))
+        #expect(isStopped([user("1", "Собери"), reply("2", "Начинаю"), stop]))
+        #expect(!isStopped([user("1", "Собери"), stop, user("4", "Продолжай")]))
+        #expect(!isStopped([user("1", "Собери"), stop, reply("4", "Готово")]))
+    }
+
     @Test func messageFromLinkHasPlace() {
         func message(_ id: String, _ role: String, _ seq: Int, initiator: String = "user") -> JSONValue {
             ["id": .string(id), "kind": "conversation", "role": .string(role), "text": "т", "initiator": .string(initiator), "messageSeq": .int(seq)]

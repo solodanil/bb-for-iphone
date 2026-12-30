@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 
 /// Скачанные файлы из лент. Лежат в кэше: система сама удалит их, когда кончится место.
 nonisolated enum RemoteFiles {
@@ -23,6 +24,21 @@ nonisolated enum RemoteFiles {
     /// Миниатюра читается сразу уменьшенной: в ленте может быть десяток больших снимков.
     @concurrent static func thumbnail(_ url: URL, maxSide: Int) async -> CGImage? {
         CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary).flatMap { AttachmentFiles.thumbnail($0, maxSide: maxSide) }
+    }
+
+    /// Та же картинка под именем, которое покажет системный просмотр. Без расширения он её не откроет, а тип известен только из содержимого.
+    /// Если это не картинка, файл удаляем: иначе и повтор взял бы его же.
+    @concurrent static func picture(_ url: URL, title: String) async -> URL? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(source) > 0,
+              let type = CGImageSourceGetType(source).flatMap({ UTType($0 as String) }), let suffix = type.preferredFilenameExtension else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        let name = String(title.map { $0 == "/" || $0 == ":" || $0.isNewline ? "_" : $0 }.prefix(60))
+        let named = url.deletingLastPathComponent().appending(path: "\(name).\(suffix)")
+        // Жёсткая ссылка места не занимает.
+        if !FileManager.default.fileExists(atPath: named.path) { try? FileManager.default.linkItem(at: url, to: named) }
+        return FileManager.default.fileExists(atPath: named.path) ? named : nil
     }
 
     /// Имя файла сохраняем: его показывает просмотр и «Поделиться».
