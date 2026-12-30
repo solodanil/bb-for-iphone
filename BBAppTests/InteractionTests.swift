@@ -54,6 +54,35 @@ struct PendingInteractionTests {
         #expect(item.decisionAnswer(form.answers) == ["answers": [["choice": .null, "comment": "только 418"]]])
     }
 
+    @Test func ownerDecisionCarriesPicturesAndLinks() throws {
+        let item = try interaction(["kind": "plugin", "title": "Решение", "data": ["id": "dec_1", "ask": [
+            "context": "Сравнил [экраны](https://figma.com/a)", "questions": [[
+                "question": "Какой из [макетов](https://figma.com/b) берём?", "recommended": 1, "why": "он **короче**",
+                "images": [["id": "img_1", "caption": "Главная"], ["id": "img_2"], ["caption": "без id"]],
+                "options": [["label": "Список", "image": ["id": "img_3"]], ["label": "[Карточки]"]],
+            ]],
+        ]]], origin: owner)
+        guard case .questions(let context, let questions) = item.content, let question = questions.first else { Issue.record("не вопрос"); return }
+        #expect(context == "Сравнил [экраны](https://figma.com/a)" && question.isMarkdown)
+        #expect(question.pictures == [.init(id: "img_1", title: "Главная", caption: "Главная"), .init(id: "img_2", title: "Картинка 2")])
+        #expect(question.options.map(\.picture) == [.init(id: "img_3", title: "Список"), nil])
+        #expect(question.allPictures.map(\.id) == ["img_1", "img_2", "img_3"])
+        #expect(item.summary == "Какой из макетов берём?" && question.prompt.contains("https://figma.com/b"))
+        #expect(question.options[1].label == "[Карточки]", "название варианта не размечено")
+    }
+
+    @Test func onlyOwnerDecisionsAreMarkdown() throws {
+        let item = try interaction(["kind": "user_question", "questions": [["id": "q", "prompt": "Удалить **/*.log?", "options": []]]])
+        guard case .questions(_, let questions) = item.content else { Issue.record("не вопрос"); return }
+        #expect(!questions[0].isMarkdown && item.summary == "Удалить **/*.log?")
+        let old = try interaction(decision, origin: owner)
+        guard case .questions(_, let plain) = old.content else { Issue.record("не вопрос"); return }
+        #expect(plain[0].allPictures.isEmpty)
+    }
+
+    @Test(arguments: [("[Figma](https://figma.com/x_(1)) и `код`", "Figma и код"), ("**Важно:** да\n- нет", "Важно: да\n- нет"), ("snake_case_name, 2 * 3", "snake_case_name, 2 * 3")])
+    func markdownBecomesPlain(_ text: String, _ plain: String) { #expect(text.withoutMarkdown == plain) }
+
     @Test func unknownFormsAreShownButNotGuessed() throws {
         for item in [try interaction(decision, origin: ["kind": "plugin", "pluginId": "other", "rendererId": "decision"]),
                      try interaction(["kind": "x/y", "title": "Форма", "data": [:]]),

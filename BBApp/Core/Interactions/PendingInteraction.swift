@@ -6,7 +6,17 @@ nonisolated struct PendingInteraction: Hashable, Identifiable, Sendable {
         let value: String
         let label: String
         let detail: String?
+        /// Как выглядит вариант.
+        var picture: Picture?
         var id: String { value }
+    }
+
+    /// Картинка из вопроса плагина «Решения». По одному id содержимое не меняется.
+    struct Picture: Hashable, Identifiable, Sendable {
+        let id: String
+        /// Подпись картинки или название варианта: его читает VoiceOver и показывает просмотр.
+        let title: String
+        var caption: String?
     }
 
     struct Question: Hashable, Identifiable, Sendable {
@@ -18,6 +28,17 @@ nonisolated struct PendingInteraction: Hashable, Identifiable, Sendable {
         let isRequired: Bool
         /// Вариант, который советует агент: он выбран заранее.
         var recommended: String?
+        /// Картинки к самому вопросу.
+        var pictures: [Picture] = []
+        /// Вопрос и пояснения написаны в Markdown. Названия вариантов всегда простой текст.
+        var isMarkdown = false
+
+        /// Вопрос без разметки: для одной строки и уведомления.
+        var title: String { plain(prompt) }
+        /// Картинки вопроса и вариантов по порядку.
+        var allPictures: [Picture] { pictures + options.compactMap(\.picture) }
+
+        func plain(_ text: String) -> String { isMarkdown ? text.withoutMarkdown : text }
     }
 
     struct Approval: Hashable, Sendable {
@@ -162,7 +183,7 @@ nonisolated struct PendingInteraction: Hashable, Identifiable, Sendable {
     /// Одна строка для карточки на главном экране.
     var summary: String {
         switch content {
-        case .questions(_, let questions): questions.first?.prompt ?? "Ждёт вашего ответа"
+        case .questions(_, let questions): questions.first?.title ?? "Ждёт вашего ответа"
         case .approval(let approval): approval.command.map { "\(approval.title) \($0)" } ?? approval.title
         case .plan(let plan): plan.title
         case .form(let form): form.summary
@@ -381,10 +402,24 @@ nonisolated extension PendingInteraction.Question {
         let options = (raw["options"]?.array ?? []).enumerated().map { offset, option in
             let isRecommended = offset + 1 == recommended
             let advice = isRecommended ? why.map { "Советую: \($0)" } ?? "Советую" : nil
-            return PendingInteraction.Option(value: String(offset + 1), label: option["label"]?.string ?? "Вариант \(offset + 1)",
-                                             detail: [option["detail"]?.string, advice].compactMap(\.self).joined(separator: "\n").nonEmpty)
+            let label = option["label"]?.string ?? "Вариант \(offset + 1)"
+            return PendingInteraction.Option(value: String(offset + 1), label: label, detail: [option["detail"]?.string, advice].compactMap(\.self).joined(separator: "\n").nonEmpty,
+                                             picture: option["image"]?["id"]?.string.map { .init(id: $0, title: label) })
         }
-        self.init(id: "q\(index)", prompt: prompt, options: options, isMultiple: false, allowsText: true, isRequired: true, recommended: recommended.map(String.init))
+        let images = raw["images"]?.array ?? []
+        let pictures = images.enumerated().compactMap { offset, image in
+            let caption = image["caption"]?.string?.nonEmpty
+            return image["id"]?.string.map { PendingInteraction.Picture(id: $0, title: caption ?? (images.count == 1 ? "Картинка" : "Картинка \(offset + 1)"), caption: caption) }
+        }
+        self.init(id: "q\(index)", prompt: prompt, options: options, isMultiple: false, allowsText: true, isRequired: true,
+                  recommended: recommended.map(String.init), pictures: pictures, isMarkdown: true)
+    }
+}
+
+nonisolated extension String {
+    /// Текст без разметки Markdown: от ссылки остаётся её название.
+    var withoutMarkdown: String {
+        (try? AttributedString(markdown: self, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? self
     }
 }
 

@@ -7,6 +7,7 @@ struct InteractionCard: View {
     let interaction: PendingInteraction
     /// «Доработать» и «Свой ответ» поднимают клавиатуру: пояснение пишется в общем поле.
     let write: () -> Void
+    @State private var gallery = PictureGallery()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -35,19 +36,26 @@ struct InteractionCard: View {
         .animation(.smooth(duration: 0.2), value: store.isSending)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("interaction")
+        .showsPictures(pictures, in: gallery)
     }
 
     // MARK: Вопрос
 
+    /// Картинки всех вопросов карточки: листаются они вместе.
+    private var pictures: [PendingInteraction.Picture] {
+        if case .questions(_, let questions) = interaction.content { questions.flatMap(\.allPictures) } else { [] }
+    }
+
     @ViewBuilder private func questions(_ form: QuestionForm, context: String?) -> some View {
         let question = form.question
-        if form.index == 0, let context { Text(context).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
-        heading(question.prompt)
+        if form.index == 0, let context { QuestionText(text: context, isMarkdown: question.isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
+        QuestionText(text: question.prompt, isMarkdown: question.isMarkdown).font(.bb(.title3, .semibold)).foregroundStyle(BBColor.text).accessibilityAddTraits(.isHeader)
+        QuestionPictures(pictures: question.pictures).id("\(question.id)-pictures")
         if !question.options.isEmpty {
             VStack(spacing: 0) {
                 ForEach(question.options) { option in
                     if option != question.options.first { BBColor.line.frame(height: 1) }
-                    ChoiceRow(option: option, isSelected: form.selected.contains(option.value), isMultiple: question.isMultiple) { store.toggle(option.value) }
+                    ChoiceRow(option: option, isSelected: form.selected.contains(option.value), isMultiple: question.isMultiple, isMarkdown: question.isMarkdown) { store.toggle(option.value) }
                 }
             }
             .id(question.id)

@@ -595,6 +595,13 @@ final class AppModel {
         return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file)
     }
 
+    /// Картинка из вопроса, готовая для системного просмотра.
+    func localCopy(of picture: PendingInteraction.Picture) async throws -> URL {
+        let file = try await localCopy(of: RemoteFile(place: .question, path: picture.id))
+        guard let url = await RemoteFiles.picture(file, title: picture.title) else { throw PictureGallery.Broken() }
+        return url
+    }
+
     /// Файл по ссылке из чата мог измениться, поэтому берём его заново, а сохранённый только без сети.
     func freshCopy(of file: RemoteFile) async throws -> URL {
         do { return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file) } catch let error as APIError where error.isTransient {
