@@ -114,7 +114,7 @@ struct ThreadListView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .refreshable { model.refreshList(withProjects: true) }
+        .refreshable { await model.reloadList() }
         .gesture(RowSwipeGuard())
         // Кнопки назад нет, есть свайп; с VoiceOver в чат возвращает жест «назад».
         .accessibilityAction(.escape, showChat)

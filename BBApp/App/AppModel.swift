@@ -53,6 +53,8 @@ final class AppModel {
     @ObservationIgnored private var device: DeviceCredential?
     @ObservationIgnored private var listRefresh: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
+    /// Номера загрузок списка: последней начатой и последней законченной.
+    @ObservationIgnored private var listLoads = (started: 0, finished: 0)
     @ObservationIgnored private var projectsRefresh = ProjectsRefresh()
     /// Чьи логотипы уже спросили с этого запуска: у агента его может и не быть.
     @ObservationIgnored private var askedLogos: Set<String> = []
@@ -899,7 +901,17 @@ final class AppModel {
         }
     }
 
+    /// Список потянули: кружок крутится, пока не закончится загрузка, начатая уже после этого.
+    func reloadList() async {
+        let target = listLoads.started + 1
+        refreshList(withProjects: true)
+        while listLoads.finished < target, listRefresh != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     private func loadList(_ api: BBAPI) async {
+        listLoads.started += 1
+        let number = listLoads.started
+        defer { listLoads.finished = max(listLoads.finished, number) }
         let added = addedProjects, knownFolders = folders, asksProjects = projectsRefresh.begin(at: .now)
         var hasProjects = !asksProjects
         defer { if !hasProjects { projectsRefresh.failed(at: .now) } }
