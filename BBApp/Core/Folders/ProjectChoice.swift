@@ -89,7 +89,11 @@ final class ProjectChoice {
     func settled(for message: String) async -> String {
         waiting?.cancel()
         text = message
-        if lockedAt == nil, asking == nil, Self.isWorthChecking(checked, message) { ask() }
+        // Ответ, который ещё едет, мог быть про начало текста.
+        if lockedAt == nil, Self.isWorthChecking(checked, message) {
+            stopAsking()
+            ask()
+        }
         let deadline = ContinuousClock.now + patience
         while asking != nil, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(30)) }
         waiting?.cancel()

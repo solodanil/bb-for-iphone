@@ -153,6 +153,17 @@ struct ProjectPickerTreeTests {
         #expect(choice.selected == ProjectChoice.personal)
     }
 
+    @Test func sendingAsksAboutTheWholeText() async throws {
+        let server = Server(), choice = server.choice()
+        server.delay = .milliseconds(60)
+        choice.textChanged("билеты в Грузию")
+        try await settle { choice.isAsking }
+        server.answer = .project("p2")
+        let whole = "билеты в Грузию не нужны, поправь лучше кнопку на сайте"
+        #expect(await choice.settled(for: whole) == "p2")
+        #expect(server.asked == ["билеты в Грузию", whole])
+    }
+
     @Test func clearedTextForgetsTheAnswer() async throws {
         let server = Server(), choice = server.choice()
         server.delay = .milliseconds(60)
