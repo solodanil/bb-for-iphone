@@ -104,6 +104,13 @@ struct PushCardTests {
         #expect(card.buttons.map(\.title) == ["Да", "Нет", "Свой ответ"])
     }
 
+    @Test func linksInDecisionsBecomePlainText() throws {
+        let card = PushCard(try interaction(["kind": "plugin", "title": "Решение", "data": ["id": "dec_1", "ask": [
+            "context": "Смотри [Figma](https://figma.com/a)", "questions": [["question": "Берём [макет](https://figma.com/b)?", "recommended": 1, "why": "есть [разбор](https://a.b)", "options": [["label": "Да"], ["label": "Нет"]]]],
+        ]]], origin: owner))
+        #expect(card.body == "Смотри Figma\nБерём макет?\n• Да: Советую: есть разбор\n• Нет")
+    }
+
     @Test func complexQuestionsOpenTheApp() throws {
         #expect(PushCard(try interaction(asking(question(["1", "2", "3", "4"])))).buttons.isEmpty)
         #expect(PushCard(try interaction(asking(question(["1", "2"], isMultiple: true)))).buttons.isEmpty)

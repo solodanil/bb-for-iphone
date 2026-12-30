@@ -48,16 +48,16 @@ nonisolated struct PushCard: Hashable, Sendable {
             if approval.decisions.contains(.deny) { buttons.append(.deny) }
         case .questions(let context, let questions):
             guard questions.count == 1, let question = questions.first else {
-                body = questions.first?.prompt ?? interaction.summary
+                body = questions.first?.title ?? interaction.summary
                 buttons = []
                 return
             }
             // Подпись кнопки iOS обрезает, поэтому варианты с пояснениями повторяем в тексте.
             let isPlain = question.options.allSatisfy { $0.detail == nil && $0.label.count <= 30 }
             let options = isPlain ? [] : question.options.map { option in
-                "• " + [option.label, option.detail?.replacingOccurrences(of: "\n", with: ". ")].compactMap(\.self).joined(separator: ": ")
+                "• " + [option.label, option.detail.map(question.plain)?.replacingOccurrences(of: "\n", with: ". ")].compactMap(\.self).joined(separator: ": ")
             }
-            let text = ([context, question.prompt].compactMap(\.self) + options).joined(separator: "\n")
+            let text = ([context.map(question.plain), question.title].compactMap(\.self) + options).joined(separator: "\n")
             let isWhole = Self.fits(text)
             body = isWhole ? text : Self.cut(text)
             buttons = []

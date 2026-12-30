@@ -389,6 +389,7 @@ final class BBAPI {
         case .project(let project): return try await data("projects/\(project)/attachments/content", ["path": file.path])
         case .thread(let thread): return try await page("threads/\(thread)/host-files/\(file.path.drop { $0 == "/" })", file)
         case .storage(let thread): return try await page("threads/\(thread)/thread-storage/files/\(file.path)", file)
+        case .question: return try await data("plugins/ask-owner/http/image", ["id": file.path], timeout: 60)
         case .workspace(let environment): return try await page("environments/\(environment)/files/\(file.path)", file)
         }
     }
