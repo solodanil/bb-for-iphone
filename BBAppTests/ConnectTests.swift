@@ -239,6 +239,30 @@ struct SessionTests {
         #expect(asked.map(\.body) == [["operationId": "op", "expectedRequestSequence": 7, "input": new], ["expectedUpdatedAt": 5, "input": new], ["mode": "auto"]])
     }
 
+    @Test func changesThreadInServerFormat() async throws {
+        nonisolated(unsafe) var asked: [(method: String, path: String, body: JSONValue)] = []
+        StubProtocol.handler = { request in
+            var body = Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+            }
+            asked.append((request.httpMethod ?? "", request.url!.path, (try? JSONValue(data: body)) ?? .null))
+            return (200, "application/json", #"{"nonDeletedChildCount":2,"unarchivedDescendantCount":0}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        try await api.update(thread: "t", ["title": "Новое"])
+        try await api.regenerateTitle(thread: "t")
+        // Оба сабтреда в архиве, но удалятся и они.
+        #expect(try await api.hasSubthreads("t"))
+        try await api.delete(thread: "t", withSubthreads: true)
+        #expect(asked.map(\.method) == ["PATCH", "POST", "GET", "DELETE"])
+        #expect(asked.map(\.path) == ["/api/v1/threads/t", "/api/v1/threads/t/title/regenerate", "/api/v1/threads/t/child-summary", "/api/v1/threads/t"])
+        #expect(asked[0].body == ["title": "Новое"] && asked[3].body == ["childThreadsConfirmed": true])
+    }
+
     @Test func sendingToArchivedThreadRestoresIt() async throws {
         nonisolated(unsafe) var asked: [(path: String, key: String?)] = []
         nonisolated(unsafe) var isArchived = true

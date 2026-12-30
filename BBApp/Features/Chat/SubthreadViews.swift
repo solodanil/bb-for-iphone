@@ -82,6 +82,7 @@ struct SubthreadsSheet: View {
             .navigationTitle("Сабтреды")
             .navigationBarTitleDisplayMode(.inline)
         }
+        .asksAboutThreads()
         .presentationDetents([.medium, .large])
         .onDisappear { if let chosen { open(chosen) } }
         // Последний убрали в архив: показывать больше нечего.

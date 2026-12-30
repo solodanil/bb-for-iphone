@@ -295,6 +295,24 @@ final class BBAPI {
         _ = try await request("POST", "threads/\(id)/\(action.rawValue)")
     }
 
+    func update(thread id: String, _ fields: [String: JSONValue]) async throws {
+        _ = try await request("PATCH", "threads/\(id)", body: .json(.object(fields)))
+    }
+
+    /// Название придумывает модель, поэтому ответ приходит через несколько секунд.
+    func regenerateTitle(thread id: String) async throws { _ = try await request("POST", "threads/\(id)/title/regenerate", timeout: 90) }
+
+    /// Считает и сабтреды из архива: в списке их нет, а удалятся они тоже.
+    func hasSubthreads(_ id: String) async throws -> Bool {
+        guard let count = try await get("threads/\(id)/child-summary")["nonDeletedChildCount"]?.int else { throw APIError.invalidResponse }
+        return count > 0
+    }
+
+    /// `withSubthreads` — человек видел, что сабтреды удалятся вместе с тредом. Без этого сервер откажет.
+    func delete(thread id: String, withSubthreads: Bool) async throws {
+        _ = try await request("DELETE", "threads/\(id)", body: .json(["childThreadsConfirmed": .bool(withSubthreads)]))
+    }
+
     private static func input(_ text: String, _ attachments: [Attachment]) -> JSONValue {
         let words: [JSONValue] = text.isEmpty ? [] : [["type": "text", "text": .string(text), "mentions": []]]
         return .array(words + attachments.compactMap(\.uploaded))

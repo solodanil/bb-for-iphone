@@ -29,6 +29,7 @@ struct MainView: View {
                 .toolbarVisibility(.hidden, for: .navigationBar)
                 .navigationDestination(for: PluginPage.self, destination: pluginPage)
         }
+        .asksAboutThreads()
         .alert(model.actionError ?? "", isPresented: Binding { model.actionError != nil } set: { if !$0 { model.actionError = nil } }) {
             Button("Понятно") {}
         }

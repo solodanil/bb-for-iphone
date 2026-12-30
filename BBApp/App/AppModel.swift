@@ -700,25 +700,80 @@ final class AppModel {
         perform(.read, on: thread, fields: ["lastReadAt": thread.raw["latestAttentionAt"] ?? Self.now], isQuiet: true)
     }
 
-    func archive(_ thread: ThreadSummary) {
-        guard let api else { return }
+    func archive(_ thread: ThreadSummary) { Task { await remove(thread) { try await $0.perform(.archive, thread: thread.id) } } }
+
+    func hasSubthreads(_ thread: ThreadSummary) async -> Bool? {
+        do { return try await requireAPI().hasSubthreads(thread.id) } catch {
+            actionError = (error as? APIError)?.message
+            return nil
+        }
+    }
+
+    func delete(_ thread: ThreadSummary, withSubthreads: Bool) {
+        let ids = PendingArchive.family(of: thread.id, in: threads)
+        Task {
+            let isDeleted = await remove(thread) { try await $0.delete(thread: thread.id, withSubthreads: withSubthreads) }
+            // Открытого треда больше нет: на его месте дом.
+            if isDeleted, let open = timeline?.threadId, ids.contains(open) { closeThread() }
+        }
+    }
+
+    /// Убирает тред с сабтредами из списка сразу, а если сервер отказал, возвращает.
+    @discardableResult private func remove(_ thread: ThreadSummary, _ call: (BBAPI) async throws -> Void) async -> Bool {
+        guard let api else { return false }
         let ids = PendingArchive.family(of: thread.id, in: threads)
         let removed = threads.filter { ids.contains($0.id) }
         pendingArchive.begin(ids)
         withAnimation(.smooth(duration: 0.25)) { threads.removeAll { ids.contains($0.id) } }
+        defer { refreshList() }
+        do {
+            try await call(api)
+            pendingArchive.confirm(ids)
+            return true
+        } catch {
+            pendingArchive.forget(ids)
+            // Не вышло — строка возвращается, даже если сети нет и список не перечитать.
+            let shown = Set(threads.map(\.id))
+            withAnimation(.smooth(duration: 0.25)) { threads += removed.filter { !shown.contains($0.id) } }
+            actionError = (error as? APIError)?.message
+            return false
+        }
+    }
+
+    func rename(_ thread: ThreadSummary, to title: String) {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, title != thread.title else { return }
+        change(thread, ["title": .string(title)]) { try await $0.update(thread: thread.id, ["title": .string(title)]) }
+    }
+
+    func regenerateTitle(_ thread: ThreadSummary) {
+        change(thread, ["title": "Придумываю название…"]) { try await $0.regenerateTitle(thread: thread.id) }
+    }
+
+    func setParentNotifications(_ value: ThreadSummary.ParentNotifications, _ thread: ThreadSummary) {
+        let fields: [String: JSONValue] = ["parentNotifications": .string(value.rawValue)]
+        change(thread, fields) { try await $0.update(thread: thread.id, fields) }
+    }
+
+    /// Показывает новые поля сразу, а если сервер отказал, возвращает прежние.
+    private func change(_ thread: ThreadSummary, _ fields: [String: JSONValue], _ call: @escaping (BBAPI) async throws -> Void) {
+        guard let api else { return }
+        let old = fields.reduce(into: [:]) { $0[$1.key] = thread.raw[$1.key] ?? .null }
+        show(fields, on: thread.id)
         Task {
-            do {
-                try await api.perform(.archive, thread: thread.id)
-                pendingArchive.confirm(ids)
-            } catch {
-                pendingArchive.forget(ids)
-                // Не вышло — строка возвращается, даже если сети нет и список не перечитать.
-                let shown = Set(threads.map(\.id))
-                withAnimation(.smooth(duration: 0.25)) { threads += removed.filter { !shown.contains($0.id) } }
+            do { try await call(api) } catch {
+                show(old, on: thread.id)
                 actionError = (error as? APIError)?.message
             }
+            // Тред из поиска или архива в общий список не попадает.
+            if openedOutsideList?.id == thread.id, let fresh = try? await api.thread(thread.id), openedOutsideList?.id == thread.id { openedOutsideList = fresh }
             refreshList()
         }
+    }
+
+    private func show(_ fields: [String: JSONValue], on id: String) {
+        if let index = threads.firstIndex(where: { $0.id == id }) { threads[index] = threads[index].with(fields) }
+        if openedOutsideList?.id == id { openedOutsideList = openedOutsideList?.with(fields) }
     }
 
     func unarchive(_ thread: ThreadSummary) async throws {
