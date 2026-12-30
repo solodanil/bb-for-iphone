@@ -38,7 +38,8 @@ final class CardPage: NSObject {
     }
 
     let key: String
-    private(set) var height: CGFloat?
+    private var size = CardHeight()
+    var height: CGFloat? { size.shown }
     /// Внутри карточки открылось окно, ему нужен весь экран.
     private(set) var isExpanded = false
     private(set) var problem: String?
@@ -53,6 +54,7 @@ final class CardPage: NSObject {
     @ObservationIgnored private let desk: CardDesk
     @ObservationIgnored private var look: Look
     @ObservationIgnored private var isReady = false
+    @ObservationIgnored private var settling: Task<Void, Never>?
     /// До этого времени страница агента молчит: иначе её скрипт засыпал бы вопросами.
     @ObservationIgnored private var refusedUntil = Date.distantPast
 
@@ -87,6 +89,7 @@ final class CardPage: NSObject {
 
     private func load() {
         isReady = false
+        size.load(expecting: height ?? CardHeights[key])
         web.load(URLRequest(url: URL(string: "\(CardScheme.name)://app/card.html")!))
     }
 
@@ -112,6 +115,7 @@ final class CardPage: NSObject {
                 let plugin = block.needsPlugin ? try await service.cardPlugin() : nil
                 let card: JSONValue = [
                     "key": .string(key), "threadId": .string(thread), "messageId": .string(message), "draft": .string(desk.draft), "block": block.json,
+                    "height": CardHeights[key].map { .double(Double($0)) } ?? .null,
                     "plugin": plugin.map { ["id": .string(CardPlugin.id), "js": .string($0.js), "css": $0.css.map { .string($0) } ?? .null] } ?? .null,
                 ]
                 run("bbCard.show(card)", ["card": card.foundation])
@@ -130,9 +134,8 @@ final class CardPage: NSObject {
             showLook()
             show()
         case "height":
-            guard !isExpanded, let next = (body["height"] as? NSNumber)?.doubleValue, next > 0, next != height.map(Double.init) else { break }
-            height = next
-            CardHeights[key] = next
+            guard !isExpanded, let next = (body["height"] as? NSNumber)?.doubleValue, next > 0 else { break }
+            resize(to: next)
         case "expand":
             var transaction = Transaction()
             transaction.disablesAnimations = true
@@ -155,6 +158,23 @@ final class CardPage: NSObject {
         }
         return nil
     }
+
+    private func resize(to next: CGFloat) {
+        guard size.report(next) else {
+            settling?.cancel()
+            settling = nil
+            return remember()
+        }
+        guard settling == nil else { return }
+        settling = Task { [weak self] in
+            guard (try? await Task.sleep(for: CardHeight.patience)) != nil, let self else { return }
+            settling = nil
+            size.settle()
+            remember()
+        }
+    }
+
+    private func remember() { if height != CardHeights[key] { CardHeights[key] = height } }
 
     private func file(_ target: [String: Any]) -> RemoteFile? {
         guard let path = target["path"] as? String else { return nil }

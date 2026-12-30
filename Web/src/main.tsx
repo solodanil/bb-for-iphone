@@ -21,6 +21,8 @@ export interface Card {
   readonly threadId: string;
   readonly messageId: string;
   readonly draft: string;
+  /** Какой высоты карточка была в прошлый раз: пока она рисуется, лента не должна прыгать. */
+  readonly height: number | null;
   readonly block:
     | { readonly kind: "fence"; readonly language: string; readonly code: string; readonly index: number; readonly status: "streaming" | "closed" | "unclosed" }
     | { readonly kind: "directive"; readonly name: string; readonly attributes: Readonly<Record<string, string>>; readonly source: string };
@@ -110,14 +112,15 @@ function Host() {
   }, []);
   if (card === null) return null;
   const { block, threadId, messageId, plugin } = card;
+  const remembered = card.height ?? undefined;
   if ((block.kind === "fence" ? block.language : block.name) === "inline-vis") {
     return block.kind === "directive" ? (
-      <PageFile threadId={threadId} attributes={block.attributes} />
+      <PageFile threadId={threadId} attributes={block.attributes} remembered={remembered} />
     ) : block.status === "streaming" ? null : (
-      <HtmlPage html={block.code} title="inline-vis" requested={null} />
+      <HtmlPage html={block.code} title="inline-vis" requested={null} remembered={remembered} />
     );
   }
-  if (block.kind === "fence" && block.language === "mermaid") return <Diagram code={block.code} />;
+  if (block.kind === "fence" && block.language === "mermaid") return <Diagram code={block.code} remembered={block.status === "streaming" ? undefined : remembered} />;
   const Renderer = block.kind === "fence" ? fences.get(block.language) : directives.get(block.name);
   if (Renderer === undefined || plugin === null) return null;
   const message = { id: messageId, threadId };

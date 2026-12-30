@@ -81,6 +81,37 @@ final class CardService {
     }
 }
 
+/// Какой высоты карточка сейчас. Пока страница грузится, она ниже, чем станет: держим прежнюю высоту, чтобы лента не дёргалась туда и обратно.
+nonisolated struct CardHeight: Equatable, Sendable {
+    /// Сколько ждать, что страница дорастёт до прежней высоты.
+    static let patience = Duration.seconds(1)
+
+    /// `nil`, пока страница ничего не нарисовала.
+    private(set) var shown: CGFloat?
+    private var expected: CGFloat?
+    private var reported: CGFloat?
+
+    /// Страница открывается заново, раньше она была такой высоты.
+    mutating func load(expecting height: CGFloat?) { expected = height }
+
+    /// Возвращает `true`, если высота временная и позже нужен `settle`.
+    mutating func report(_ next: CGFloat) -> Bool {
+        reported = next
+        if let expected, next < expected {
+            shown = expected
+            return true
+        }
+        settle()
+        return false
+    }
+
+    /// Страница дорисовалась или так и не доросла: верим тому, что она прислала последним.
+    mutating func settle() {
+        expected = nil
+        if let reported { shown = reported }
+    }
+}
+
 /// Высоты карточек с прошлого показа: лента сразу занимает своё место и не прыгает, пока они рисуются.
 enum CardHeights {
     private static let name = "cards.heights", limit = 400

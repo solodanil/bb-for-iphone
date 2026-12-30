@@ -272,6 +272,44 @@ struct CodeInkTests {
     }
 }
 
+struct CardHeightTests {
+    /// Что показано после каждого сообщения страницы и ждём ли ещё.
+    private func shown(_ height: inout CardHeight, _ reports: [CGFloat]) -> [CGFloat?] {
+        reports.map { next in
+            let waits = height.report(next)
+            #expect(waits == (height.shown != next))
+            return height.shown
+        }
+    }
+
+    @Test func loadingPageKeepsItsFormerHeight() {
+        var height = CardHeight()
+        height.load(expecting: 500)
+        #expect(height.shown == nil)
+        // Доросла, и дальше меняется сама карточка: её слушаем сразу.
+        let steps = shown(&height, [224, 520, 300])
+        #expect(steps == [500, 520, 300])
+    }
+
+    @Test func shorterCardIsBelievedInTheEnd() {
+        var height = CardHeight()
+        height.load(expecting: 500)
+        let loading = shown(&height, [100, 260])
+        #expect(loading == [500, 500])
+        height.settle()
+        #expect(height.shown == 260)
+        let next = shown(&height, [200])
+        #expect(next == [200])
+    }
+
+    @Test func newCardGrowsAtOnce() {
+        var height = CardHeight()
+        height.load(expecting: nil)
+        let steps = shown(&height, [80, 120])
+        #expect(steps == [80, 120])
+    }
+}
+
 @MainActor struct DiagramTests {
     @Test func readsDrawing() throws {
         let diagram = try #require(Diagram(["svg": "<svg></svg>", "width": 800, "height": 400.5]))

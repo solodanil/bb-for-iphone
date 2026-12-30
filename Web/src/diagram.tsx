@@ -45,10 +45,12 @@ function enlarge(svg: SVGSVGElement): void {
   tell("diagram", { svg: svg.outerHTML, width, height });
 }
 
-export function Diagram({ code }: { code: string }) {
+export function Diagram({ code, remembered }: { code: string; remembered?: number | undefined }) {
   const id = "diagram-" + useId().replace(/\W/g, "");
   const frame = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const [svg, setSvg] = useState<string>();
+  // Готовая схема уже была на экране: пока она рисуется снова, её текст занимает столько же места.
+  const [held, setHeld] = useState(remembered);
   const [isDark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
     const observer = new MutationObserver(() => setDark(document.documentElement.classList.contains("dark")));
@@ -58,12 +60,12 @@ export function Diagram({ code }: { code: string }) {
   useEffect(() => {
     let isCurrent = true;
     // Пока схема недописана или в ней ошибка, остаётся то, что уже нарисовано, или сам текст.
-    draw(id, code, isDark).then((next) => isCurrent && setSvg(next), () => undefined);
+    draw(id, code, isDark).then((next) => isCurrent && setSvg(next), () => isCurrent && setHeld(undefined));
     return () => {
       isCurrent = false;
     };
   }, [id, code, isDark]);
-  if (svg === undefined) return <pre className="bb-code">{code}</pre>;
+  if (svg === undefined) return <pre className="bb-code" style={held === undefined ? undefined : { height: held, overflow: "hidden" }}>{code}</pre>;
   const press = ({ target }: MouseEvent) => {
     // У ссылок и у узлов с подробностями из genui касание своё.
     if (target instanceof Element && target.closest("a, [data-genui-node]") === null) button.current?.click();
