@@ -35,8 +35,21 @@ final class PagesModel {
     /// Отметки, которые ещё едут на сервер: обновление страницы их не откатывает.
     @ObservationIgnored private var pendingPromises: [String: Bool] = [:]
     @ObservationIgnored private var promiseDay = ""
+    /// Правки задач, о которых список с сервера ещё может не знать.
+    @ObservationIgnored private var taskEdits = PagesModel.noEdits
+    /// Что ещё отправляется, по ключу задачи или виджета.
+    @ObservationIgnored private var turns: [String: Task<Void, Never>] = [:]
+    /// Номера запросов: ответ, который обогнали, уже устарел.
+    @ObservationIgnored private var asked = 0
+    @ObservationIgnored private var shownRequest: [Part: Int] = [:]
+    /// Отметки, которые ждут отправки или едут, вместе с виджетом.
+    @ObservationIgnored private var markings: Set<[AnyHashable]> = []
+    /// Сколько раз у виджета меняли отметки.
+    @ObservationIgnored private var widgetMarks: [String: Int] = [:]
 
     init(api: @escaping () throws -> BBAPI) { self.api = api }
+
+    private static var noEdits: PendingEdits<TaskItem, TaskChange> { PendingEdits { $1.applied(to: $0) } }
 
     func clear() {
         generation += 1
@@ -57,19 +70,29 @@ final class PagesModel {
         forms = [:]
         sending = []
         pendingPromises = [:]
+        taskEdits = Self.noEdits
+        turns = [:]
+        shownRequest = [:]
     }
 
     private func load<Value>(_ part: Part, _ request: (BBAPI) async throws -> Value, _ show: (Value) -> Void) async {
         let current = generation
+        asked += 1
+        let number = asked
+        var isCurrent: Bool { current == generation && !Task.isCancelled && number > shownRequest[part] ?? 0 }
         do {
             let value = try await request(try api())
-            guard current == generation, !Task.isCancelled else { return }
+            guard isCurrent else { return }
+            shownRequest[part] = number
             errors[part] = nil
             show(value)
         } catch let error as APIError {
-            if current == generation, !Task.isCancelled { errors[part] = error }
+            if isCurrent { errors[part] = error }
         } catch {}
     }
+
+    /// На экране уже новее того, что ответит на ушедшие запросы.
+    private func outdate(_ part: Part) { shownRequest[part] = asked }
 
     // MARK: Сегодня
 
@@ -195,16 +218,23 @@ final class PagesModel {
         let form = form(for: decision)
         guard form.canSend else { return }
         let isSent = await act(decision.id) { try await $0.answer(decision, with: form.body) }
-        if isSent { decisions?.open.removeAll { $0.id == decision.id } }
+        if isSent {
+            decisions?.open.removeAll { $0.id == decision.id }
+            outdate(.decisions)
+        }
         await loadDecisions()
     }
 
     // MARK: Задачи
 
     func loadBoard() async {
+        let saved = taskEdits.saved
         await load(.tasks) { try await $0.taskBoard() } _: { next in
+            taskEdits.forget(saved)
+            taskEdits.learn(next.tasks)
             let pulls = board?.pulls ?? [:]
             board = next
+            board?.tasks = next.tasks.map { taskEdits.shown($0) }
             board?.pulls = pulls
         }
     }
@@ -226,30 +256,53 @@ final class PagesModel {
         guard let api = try? api() else { return }
         async let next = try? api.threads(of: task)
         async let nextPresets = try? api.taskPresets()
-        let current = generation
-        let (threads, presets) = await (next, nextPresets)
+        // Доска могла загрузиться давно, а задачу с тех пор поправили с компьютера.
+        async let nextTask = try? api.task(key: task.key)
+        let current = generation, saved = taskEdits.saved
+        let (threads, presets, fresh) = await (next, nextPresets, nextTask)
         guard current == generation, !Task.isCancelled else { return }
+        if let fresh, fresh.id == task.id { show(fresh, knowing: saved) }
         if let threads { taskThreads[task.id] = threads }
         if let presets { self.presets = presets }
     }
 
     func change(_ task: TaskItem, _ change: TaskChange) async {
-        guard let index = board?.tasks.firstIndex(where: { $0.id == task.id }), let before = board?.tasks[index] else { return }
-        if var next = board?.tasks[index] {
-            change.apply(to: &next)
-            board?.tasks[index] = next
+        guard let shown = board?[task.id] else { return }
+        let edit = taskEdits.begin(change, on: shown), current = generation
+        replace(change.applied(to: shown))
+        await inTurn("task-\(task.id)") { [self] in
+            guard current == generation else { return }
+            var saved: TaskItem?
+            await act("task-\(task.id)-\(edit)") { saved = try await $0.update(task, change) }
+            guard current == generation else { return }
+            if let saved {
+                taskEdits.save(edit)
+                show(saved)
+            } else if let old = taskEdits.cancel(edit) {
+                replace(old)
+            }
         }
-        var saved: TaskItem?
-        await act("task-\(task.id)-\(change.fields.keys.first ?? "")") { saved = try await $0.update(task, change) }
-        // Список за это время могли перечитать, поэтому место ищем заново.
+    }
+
+    /// Задача с сервера вместе с правками, которых тот ещё не знает.
+    private func show(_ task: TaskItem, knowing saved: Set<Int> = []) {
+        taskEdits.learn([task])
+        replace(taskEdits.shown(task, knowing: saved))
+    }
+
+    /// Список могли перечитать, поэтому место каждый раз ищем заново.
+    private func replace(_ task: TaskItem) {
         guard let index = board?.tasks.firstIndex(where: { $0.id == task.id }) else { return }
-        board?.tasks[index] = saved ?? before
+        board?.tasks[index] = task
     }
 
     func createTask(_ title: String, text: String, project: String) async -> TaskItem? {
         var created: TaskItem?
         await act("new-task") { created = try await $0.createTask(title, text: text, project: project) }
-        if let created { board?.tasks.append(created) }
+        if let created, board != nil {
+            board?.tasks.append(created)
+            outdate(.tasks)
+        }
         return created
     }
 
@@ -282,11 +335,12 @@ final class PagesModel {
     func loadWidgets(isFresh: Bool = false) async {
         await load(.widgets) { try await $0.widgets() } _: { widgets = $0 }
         guard errors[.widgets] == nil, let api = try? api(), let ids = widgets?.map(\.id) else { return }
-        let current = generation
+        let current = generation, marks = widgetMarks
         await withTaskGroup(of: (String, WidgetPayload?).self) { group in
             for id in ids { group.addTask { (id, try? await api.widget(id, isFresh: isFresh)) } }
             for await (id, payload) in group {
-                guard current == generation, !Task.isCancelled else { continue }
+                // Пока виджет ехал, в нём поставили отметку: её этот ответ не видел.
+                guard current == generation, !Task.isCancelled, marks[id] == widgetMarks[id] else { continue }
                 if let payload { widgetPayloads[id] = payload }
                 if payload == nil, widgetPayloads[id] == nil { brokenWidgets.insert(id) } else { brokenWidgets.remove(id) }
             }
@@ -310,15 +364,36 @@ final class PagesModel {
     }
 
     func check(_ mark: WidgetFace.Check, in widget: WidgetInfo) async {
+        // Та же отметка второй раз переключила бы её обратно.
+        let marking: [AnyHashable] = [widget.id, mark]
+        guard markings.insert(marking).inserted else { return }
         let current = generation
-        await act("widget-\(widget.id)") {
-            let next = try await $0.act(on: widget.id, mark)
-            if current == generation { widgetPayloads[widget.id] = next }
+        await inTurn("widget-\(widget.id)") { [self] in
+            guard current == generation else { return }
+            widgetMarks[widget.id, default: 0] += 1
+            await act("mark-\(widget.id)") {
+                let next = try await $0.act(on: widget.id, mark)
+                if current == generation { widgetPayloads[widget.id] = next }
+            }
+            widgetMarks[widget.id, default: 0] += 1
         }
+        markings.remove(marking)
         WidgetCenter.shared.reloadAllTimelines()
     }
 
     // MARK: Действия
+
+    /// Правки одного и того же уходят по очереди: вторая ждёт первую, а не теряется.
+    private func inTurn(_ key: String, _ work: @escaping () async -> Void) async {
+        let previous = turns[key]
+        let turn = Task {
+            await previous?.value
+            await work()
+        }
+        turns[key] = turn
+        await turn.value
+        if turns[key] == turn { turns[key] = nil }
+    }
 
     /// Одно действие с ключом за раз: второе нажатие ничего не отправит дважды.
     @discardableResult private func act(_ key: String, _ action: (BBAPI) async throws -> Void) async -> Bool {

@@ -252,9 +252,7 @@ struct TaskBoardTests {
     }
 
     @Test func changes() {
-        var task = board.tasks[2]
-        TaskChange.due("2026-12-30").apply(to: &task)
-        #expect(task.dueDay == "2026-12-30")
+        #expect(TaskChange.due("2026-12-30").applied(to: board.tasks[2]).dueDay == "2026-12-30")
         #expect(TaskChange.due(nil).fields == ["dueDate": .null])
     }
 
