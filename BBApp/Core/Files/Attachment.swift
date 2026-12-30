@@ -151,6 +151,8 @@ nonisolated struct RemoteFile: Hashable, Identifiable, Sendable {
     let path: String
     let name: String
     var size: Int?
+    /// Когда о файле написали. По тому же пути агент мог положить новый, поэтому копия старше сообщения не годится.
+    private(set) var date: Date?
 
     var id: String { "\(place) \(path)" }
     var isImage: Bool { UTType(filenameExtension: (name as NSString).pathExtension)?.conforms(to: .image) ?? false }
@@ -160,5 +162,13 @@ nonisolated struct RemoteFile: Hashable, Identifiable, Sendable {
         self.path = path
         self.name = name ?? path.split(separator: "/").last.map(String.init) ?? path
         self.size = size
+    }
+
+    /// Вложения проекта лежат под своими именами и не меняются.
+    func mentioned(at date: Date?) -> RemoteFile {
+        if case .project = place { return self }
+        var file = self
+        file.date = date
+        return file
     }
 }

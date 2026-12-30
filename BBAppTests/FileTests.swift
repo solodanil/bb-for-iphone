@@ -22,6 +22,20 @@ struct AnswerPartTests {
     }
 }
 
+struct RemoteFilesTests {
+    @Test func copyOlderThanTheMessageIsNotUsed() async throws {
+        let file = RemoteFile(place: .thread(UUID().uuidString), path: "/tmp/shot.png")
+        let copy = try await RemoteFiles.save(Data("картинка".utf8), for: file)
+        defer { RemoteFiles.forget(file) }
+        #expect(RemoteFiles.known(file) == copy && RemoteFiles.isCurrent(copy, for: file))
+        #expect(RemoteFiles.isCurrent(copy, for: file.mentioned(at: .now.addingTimeInterval(-60))))
+        let again = file.mentioned(at: .now.addingTimeInterval(60))
+        #expect(RemoteFiles.known(again) == copy && !RemoteFiles.isCurrent(copy, for: again), "по тому же пути уже другая картинка")
+        let upload = RemoteFile(place: .project("p"), path: "a.png")
+        #expect(upload.mentioned(at: .now) == upload, "вложения проекта не меняются")
+    }
+}
+
 struct MultipartTests {
     @Test func bodyHasOneFileAndSafeName() throws {
         let file = URL.temporaryDirectory.appending(path: UUID().uuidString)

@@ -54,6 +54,30 @@ test("список прочитанного: свой у каждого теле
   assert.ok(Buffer.byteLength(JSON.stringify(apnsRequest(longest, app, 1.8e12, read).payload)) < 4096);
 });
 
+test("длинное уведомление укладывается в 4 КБ", () => {
+  const size = ({ payload }) => Buffer.byteLength(JSON.stringify(payload));
+  const read = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`thr_0123456789_${i}`, 1.8e12 + i]));
+  const long = apnsRequest({ ...alert("x"), body: "Ж".repeat(5000) }, app, 1.8e12, read);
+  assert.ok(size(long) <= 4096 && size(long) > 4090, "режется ровно столько, сколько нужно");
+  assert.match(long.payload.aps.alert.body, /^Ж{200,}…$/u);
+  assert.equal(long.payload.aps.alert.title, "Тред");
+  assert.equal(Object.keys(long.payload.read).length, 40);
+
+  const family = "👨‍👩‍👧";
+  const emoji = apnsRequest({ ...alert("x"), body: family.repeat(1000) }, app, 0).payload.aps.alert.body;
+  assert.equal(emoji.slice(0, -1).replaceAll(family, ""), "", "эмодзи не рвётся пополам");
+
+  const url = `https://x/${"a".repeat(2200)}`;
+  const crowded = apnsRequest({ ...alert("x"), body: "Ж".repeat(5000), data: { threadId: "thr_1", url } }, app, 0, read);
+  assert.ok(size(crowded) <= 4096);
+  assert.ok(crowded.payload.aps.alert.body.length >= 200, "первые слова важнее старых отметок");
+  assert.ok(crowded.payload.read.thr_0123456789_39 && !crowded.payload.read.thr_0123456789_0, "уходят самые старые");
+  assert.equal(Object.keys(read).length, 40, "сам список не портится");
+
+  const title = apnsRequest({ ...alert("x"), title: "Ж".repeat(5000) }, app, 0);
+  assert.ok(size(title) <= 4096 && title.payload.aps.alert.body === "Агент закончил");
+});
+
 test("потерянный тихий пуш догоняет следующий обычный", async (t) => {
   const sent = [];
   const send = await relay(t, { post: async (_, __, body) => { sent.push(JSON.parse(body)); return { status: 200, text: "" }; } });

@@ -1,5 +1,6 @@
 import AVFoundation
 import Observation
+import UIKit
 
 /// Диктовка в поле ввода. Запись лежит на диске, пока не станет текстом: обрыв сети, звонок
 /// или закрытое приложение её не теряют.
@@ -75,6 +76,8 @@ final class Dictation {
             activeKey = key
             levels = []
             states[key] = .recording(since: .now)
+            // Пока говорят, экрана не касаются, а погасший экран оборвал бы запись.
+            UIApplication.shared.isIdleTimerDisabled = true
             metering = Task { [weak self] in
                 while (try? await Task.sleep(for: .milliseconds(80))) != nil { self?.measure() }
             }
@@ -174,6 +177,8 @@ final class Dictation {
 
     private func measure() {
         guard let recorder else { return }
+        // Запись могла встать и сама: кончилось место, перезапустилась звуковая служба.
+        if !recorder.isRecording { UIApplication.shared.isIdleTimerDisabled = false }
         recorder.updateMeters()
         levels.append(Self.level(decibels: recorder.averagePower(forChannel: 0)))
         if levels.count > Self.barCount { levels.removeFirst(levels.count - Self.barCount) }
@@ -184,6 +189,7 @@ final class Dictation {
 
     private func release() {
         guard recorder != nil || activeKey != nil else { return }
+        UIApplication.shared.isIdleTimerDisabled = false
         metering?.cancel()
         metering = nil
         recorder?.stop()

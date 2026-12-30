@@ -117,10 +117,11 @@ struct WidgetsView: View {
     private func send() {
         let request = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !request.isEmpty else { return }
+        let target = changing
         Task {
-            guard let thread = await model.pages.makeWidget(request, changing: changing) else { return }
-            text = ""
-            changing = nil
+            guard let thread = await model.pages.makeWidget(request, changing: target) else { return }
+            model.drafts.sent(request, [], from: Self.draft)
+            if changing == target { changing = nil }
             open(thread)
         }
     }

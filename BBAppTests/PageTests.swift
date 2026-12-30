@@ -131,6 +131,27 @@ struct TodayBriefTests {
         #expect(month.cells.count == 32 && month.cells[1] == 1, "1 декабря 2026 — вторник")
     }
 
+    @Test func failedSectionKeepsWhatItHad() {
+        let old = TodaySection(["status": "ok", "data": ["kcal": 1800], "fetchedAt": 1_798_275_600_000])
+        let failed = TodaySection.failed("Нет связи", after: old)
+        #expect(failed.status == .error && failed.data == old.data && failed.loadedAt == noon && failed.message == "Нет связи")
+        #expect(TodaySection.failed("Нет связи", after: nil) == TodaySection(status: .error, message: "Нет связи"))
+        let login = TodaySection(status: .needsLogin)
+        #expect(TodaySection.failed("Нет связи", after: login) == login, "просьба войти важнее")
+    }
+
+    @Test func weekAcrossMonthsCountsBothOfThem() throws {
+        func workouts(_ days: String...) -> [TodayBrief.Workout] { TodayBrief(["workouts": .array(days.map { ["start": .string($0 + "T12:00"), "minutes": 50] })]).workouts }
+        // Воскресенье, 3 января 2027.
+        let week = TodayBrief.week(of: noon.addingTimeInterval(8 * 86400), calendar)
+        #expect(week.first == "2026-12-28" && week.last == "2027-01-03")
+        let month = try #require(WorkoutMonth(week: week, workouts("2026-12-20", "2026-12-29", "2026-12-30", "2027-01-02"), calendar))
+        #expect(month.title == "Тренировки, январь" && month.count == 1 && month.weekCount == 3 && month.trained == [2])
+        let empty = try #require(WorkoutMonth(week: week, workouts("2026-12-29"), calendar))
+        #expect(empty.count == 0 && empty.weekCount == 1, "в новом месяце тренировок ещё не было")
+        #expect(WorkoutMonth(week: week, workouts("2026-12-20"), calendar) == nil)
+    }
+
     @Test func weekIsLastFullOne() {
         #expect(TodayBrief.week(of: noon, calendar).first == "2026-12-14")
         #expect(TodayBrief.week(of: noon.addingTimeInterval(86400), calendar) == ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"])
@@ -195,6 +216,19 @@ struct DecisionTests {
 
     @Test func hintNamesAdvice() throws { #expect(try decision().hint == "2 варианта, советует «Поезд»") }
 
+    @Test func newQuestionDoesNotFoldTheOpenOne() {
+        func list(_ ids: [String]) -> DecisionList {
+            DecisionList(["open": .array(ids.enumerated().map { index, id in
+                ["id": .string(id), "threadId": "t", "createdAt": .int(100 - index), "status": "open", "ask": ["questions": [["question": "Как?", "options": [["label": "Так"]]]]]]
+            })])
+        }
+        let opened = list(["b", "a"]).unfolded(nil)
+        #expect(opened == "b", "сначала самый свежий")
+        #expect(list(["c", "b", "a"]).unfolded(opened) == "b")
+        #expect(list(["c", "a"]).unfolded(opened) == "c", "на раскрытый ответили")
+        #expect(list([]).unfolded(opened) == nil)
+    }
+
     @Test func picturesAndPlainTitle() throws {
         let item = try decision(["ask": ["context": "По [макету](https://figma.com/a)", "questions": [
             ["question": "Берём [этот](https://figma.com/b)?", "images": [["id": "img_1"]], "options": [["label": "Да", "image": ["id": "img_2"]], ["label": "Нет"]]],
@@ -248,9 +282,7 @@ struct TaskBoardTests {
     }
 
     @Test func changes() {
-        var task = board.tasks[2]
-        TaskChange.due("2026-12-30").apply(to: &task)
-        #expect(task.dueDay == "2026-12-30")
+        #expect(TaskChange.due("2026-12-30").applied(to: board.tasks[2]).dueDay == "2026-12-30")
         #expect(TaskChange.due(nil).fields == ["dueDate": .null])
     }
 

@@ -29,7 +29,7 @@ struct RecentCache<Value> {
 enum ChatMarkdown {
     struct ListItem {
         let marker: String
-        let text: String
+        var text: String
         let indentation: Int
     }
 
@@ -115,6 +115,9 @@ enum ChatMarkdown {
             } else if let item = listItem(in: line, indentation: raw.prefix(while: \.isWhitespace).count) {
                 if list.isEmpty { flush() }
                 list.append(item)
+            } else if !list.isEmpty {
+                // Без пустой строки между ними это тот же пункт, просто перенесённый.
+                list[list.count - 1].text += " " + line
             } else {
                 if paragraph.isEmpty { flush() }
                 paragraph.append(line)

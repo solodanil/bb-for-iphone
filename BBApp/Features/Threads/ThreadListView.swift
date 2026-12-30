@@ -114,7 +114,7 @@ struct ThreadListView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .refreshable { model.refreshList(withProjects: true) }
+        .refreshable { await model.reloadList() }
         .gesture(RowSwipeGuard())
         // Кнопки назад нет, есть свайп; с VoiceOver в чат возвращает жест «назад».
         .accessibilityAction(.escape, showChat)
@@ -351,7 +351,7 @@ struct ThreadRow: View {
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let project {
-                Text(project).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).lineLimit(1).frame(maxWidth: 110, alignment: .trailing).fixedSize()
+                AtMost(width: 110) { Text(project).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).lineLimit(1) }
             }
             MarkView(mark: mark)
         }
@@ -361,6 +361,17 @@ struct ThreadRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
     }
+}
+
+/// По ширине содержимого, но не шире предела. `frame(maxWidth:)` короткому имени отдал бы весь предел, а с `fixedSize` длинное вылезает за край.
+private nonisolated struct AtMost: Layout {
+    let width: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize { subviews.first?.sizeThatFits(offer) ?? .zero }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) { subviews.first?.place(at: bounds.origin, proposal: offer) }
+
+    private var offer: ProposedViewSize { ProposedViewSize(width: width, height: nil) }
 }
 
 private struct NodeRow: View {
@@ -399,7 +410,10 @@ struct MarkView: View {
         case .working: WorkingMark()
         case .failed: FailedMark()
         case .unread: UnreadMark()
-        case .age(let date): Text(shortAge(since: date)).font(.bb(.subheadline)).monospacedDigit().foregroundStyle(BBColor.tertiary).lineLimit(1).fixedSize()
+        case .age(let date):
+            TimelineView(.everyMinute) { _ in
+                Text(shortAge(since: date)).font(.bb(.subheadline)).monospacedDigit().foregroundStyle(BBColor.tertiary).lineLimit(1).fixedSize()
+            }
         case .none: EmptyView()
         }
     }

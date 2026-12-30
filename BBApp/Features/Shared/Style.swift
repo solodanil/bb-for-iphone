@@ -143,6 +143,22 @@ struct WorkingMark: View {
     }
 }
 
+/// Ждём сервер поверх экрана, который остаётся рабочим. Быстрый ответ обходится без неё.
+struct BusyMark: View {
+    let isShown: Bool
+    let title: String
+
+    var body: some View {
+        ZStack {
+            if isShown {
+                WorkingMark().padding(14).bbGlass(in: .circle, isInteractive: false).accessibilityLabel(title).transition(.opacity)
+            }
+        }
+        .animation(.smooth(duration: 0.2).delay(isShown ? 0.3 : 0), value: isShown)
+        .allowsHitTesting(false)
+    }
+}
+
 /// Две дуги расхода из сайдбара bb: заливка — сколько потрачено, риска — сколько прошло времени, красное — перерасход.
 struct UsageMark: View {
     let rings: UsageRings

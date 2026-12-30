@@ -336,6 +336,66 @@ struct SessionTests {
         await #expect(throws: APIError.serverOffline) { try await api.threads() }
     }
 
+    /// Поля из тела запроса: URLSession отдаёт его потоком.
+    private nonisolated static func body(_ request: URLRequest) -> JSONValue {
+        var body = request.httpBody ?? Data()
+        if let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+        }
+        return (try? JSONValue(data: body)) ?? .null
+    }
+
+    private func pages() -> PagesModel {
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))), urlSession: StubProtocol.session())
+        return PagesModel { api }
+    }
+
+    @Test func siteErrorIsNotAPicture() async throws {
+        StubProtocol.handler = { $0.url!.path == "/a.png" ? (200, "image/png", "картинка") : (404, "text/html", "<html>") }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))), urlSession: StubProtocol.session())
+        func content(_ path: String) async throws -> Data { try await api.content(of: RemoteFile(place: .web(URL(string: "https://a.ru" + path)!), path: path)) }
+        #expect(try await content("/a.png") == Data("картинка".utf8))
+        await #expect(throws: APIError.http(status: 404, code: "site")) { try await content("/b.png") }
+    }
+
+    @Test func quickTaskEditsGoOneAfterAnother() async throws {
+        nonisolated(unsafe) var asked: [String] = []
+        StubProtocol.handler = { request in
+            let path = request.url!.path, task = #"{"id":"1","projectId":"p","key":"A-1","title":"Задача","status":"\#(asked.last { $0 != "backlog" } ?? "todo")"}"#
+            guard path.hasSuffix("updateTask") else { return (200, "application/json", #"{"ok":true,"result":{"projects":[],"tasks":[\#(task)]}}"#) }
+            let status = Self.body(request)["status"]?.string ?? ""
+            asked.append(status)
+            if status == "backlog" { return (400, "application/json", "{}") }
+            return (200, "application/json", #"{"ok":true,"result":{"ok":true,"task":{"id":"1","projectId":"p","key":"A-1","title":"Задача","status":"\#(status)"}}}"#)
+        }
+        let pages = pages()
+        await pages.loadBoard()
+        let task = try #require(pages.board?["1"])
+        let first = Task { await pages.change(task, .status(.inProgress)) }
+        let second = Task { await pages.change(task, .status(.done)) }
+        await first.value
+        #expect(pages.board?["1"]?.status == .done, "ответ на первую правку вторую не отменяет")
+        await second.value
+        #expect(asked == ["in_progress", "done"] && pages.board?["1"]?.status == .done)
+        await pages.change(task, .status(.backlog))
+        #expect(pages.board?["1"]?.status == .done && pages.actionError != nil, "отказ возвращает то, что на сервере")
+    }
+
+    @Test func quickWidgetMarksAreNotLost() async {
+        nonisolated(unsafe) var asked: [Int] = []
+        StubProtocol.handler = { request in
+            asked.append(Self.body(request)["args"]?["id"]?.int ?? 0)
+            return (200, "application/json", #"{"ok":true,"result":{"id":"w","name":"Дела","entries":[{"at":0,"view":{"title":"Отметок: \#(asked.count)"}}]}}"#)
+        }
+        let pages = pages(), widget = WidgetInfo(id: "w", name: "Дела", description: "")
+        func tap(_ id: Int) -> Task<Void, Never> { Task { await pages.check(.init(action: "toggle", args: ["id": .int(id)], isDone: false), in: widget) } }
+        for tap in [tap(1), tap(2), tap(1)] { await tap.value }
+        #expect(asked == [1, 2], "повторное касание той же отметки её не переключает")
+        #expect(pages.widgetPayloads["w"]?.states.first?.face.title == "Отметок: 2")
+    }
+
     @Test func createsProjectInServerFormat() async throws {
         nonisolated(unsafe) var asked: [(method: String, url: String, body: JSONValue)] = []
         StubProtocol.handler = { request in

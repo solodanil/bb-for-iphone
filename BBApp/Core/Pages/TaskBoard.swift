@@ -196,11 +196,13 @@ nonisolated enum TaskChange: Hashable, Sendable {
         }
     }
 
-    func apply(to task: inout TaskItem) {
+    func applied(to task: TaskItem) -> TaskItem {
+        var task = task
         switch self {
         case .status(let status): task.status = status
         case .priority(let priority): task.priority = priority
         case .due(let day): task.dueDay = day
         }
+        return task
     }
 }

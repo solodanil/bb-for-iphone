@@ -878,7 +878,7 @@ struct ChatItemView: View {
                             .foregroundStyle(BBColor.text)
                             .tint(BBColor.text)
                             .textSelection(.enabled)
-                    case .image(let file): AnswerImage(file: file)
+                    case .image(let file): AnswerImage(file: file.mentioned(at: item.date))
                     case .card(let block): CardView(block: block, message: item.id)
                     case .task(let key, let title): TaskCard(key: key, title: title)
                     case .note(let note): Text(note).font(.bb(.subheadline)).foregroundStyle(BBColor.tertiary)

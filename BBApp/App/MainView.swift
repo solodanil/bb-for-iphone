@@ -16,6 +16,8 @@ struct MainView: View {
     /// Страница, открытая на месте чата, и то, что открыли уже с неё.
     @State private var plugin: PluginPage?
     @State private var path: [PluginPage] = []
+    /// Тред по ссылке или из уведомления, которого нет в списке: он ещё едет с сервера.
+    @State private var opening: Opening?
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -30,6 +32,7 @@ struct MainView: View {
                 .navigationDestination(for: PluginPage.self, destination: pluginPage)
         }
         .asksAboutThreads()
+        .overlay { BusyMark(isShown: opening?.spot == spot, title: "Открываю тред") }
         .alert(model.actionError ?? "", isPresented: Binding { model.actionError != nil } set: { if !$0 { model.actionError = nil } }) {
             Button("Понятно") {}
         }
@@ -134,6 +137,7 @@ struct MainView: View {
     private func open(_ thread: ThreadSummary) { open(thread, message: nil) }
 
     private func open(_ thread: ThreadSummary, message: Int?) {
+        opening = nil
         model.open(thread, message: message)
         // Со страницы уходим сразу в чат: он проявляется на её месте. Открытая поверх задача уезжает сама, даже если под ней не страница, а чат.
         if plugin != nil, page == .chat, path.isEmpty { withAnimation(.smooth(duration: 0.25)) { closePlugin() } } else { closePlugin() }
@@ -141,6 +145,7 @@ struct MainView: View {
     }
 
     private func open(_ next: PluginPage) {
+        opening = nil
         // Иначе ответы треда, которого уже не видно, считались бы прочитанными.
         model.closeThread()
         path = []
@@ -160,14 +165,44 @@ struct MainView: View {
 
     private func openFromNotification(_ id: String) {
         dismissSheets()
+        open(id: id) { await model.refreshOpened(id) }
+    }
+
+    private func open(id: String, message: Int? = nil, then: @escaping () async -> Void = {}) {
+        let request = UUID()
+        opening = Opening(id: request, spot: nil)
         Task {
-            guard let thread = await model.thread(id) else { return }
-            open(thread)
-            await model.refreshOpened(id)
+            var thread = await model.listed(id)
+            if thread == nil, opening?.id == request {
+                // Место запоминаем только здесь: при запуске по уведомлению экран до этого ещё встаёт.
+                opening?.spot = spot
+                thread = await model.thread(id)
+            }
+            // Пока тред ехал, открыли другой или ушли на другой экран.
+            guard opening?.id == request else { return }
+            let isHere = opening?.spot.map { $0 == spot } ?? true
+            opening = nil
+            guard isHere, let thread else { return }
+            open(thread, message: message)
+            await then()
         }
     }
 
-    private func open(id: String, message: Int? = nil) { Task { if let thread = await model.thread(id) { open(thread, message: message) } } }
+    /// Где сейчас человек. Не `model.place`: тот меняется и сам по себе, пока экран встаёт при запуске.
+    private var spot: Spot { Spot(page: page, isSearching: isSearching, plugin: plugin, path: path, thread: model.timeline?.threadId) }
+
+    private struct Spot: Equatable {
+        let page: Page?
+        let isSearching: Bool
+        let plugin: PluginPage?
+        let path: [PluginPage]
+        let thread: String?
+    }
+
+    private struct Opening {
+        let id: UUID
+        var spot: Spot?
+    }
 
     /// Своей страницы у проекта нет: показываем его раскрытым в списке.
     private func reveal(project id: String) {

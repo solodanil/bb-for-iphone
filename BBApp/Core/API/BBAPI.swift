@@ -414,7 +414,14 @@ final class BBAPI {
         switch file.place {
         case .web(let url):
             // Чужому сайту cookie от bb не отдаём.
-            do { return try await urlSession.data(from: url).0 } catch { throw APIError.network }
+            let data: Data, response: URLResponse
+            do { (data, response) = try await urlSession.data(from: url) } catch {
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+                throw APIError.network
+            }
+            // Страница ошибки легла бы в кэш вместо картинки.
+            if let status = (response as? HTTPURLResponse)?.statusCode, !(200..<300).contains(status) { throw APIError.http(status: status, code: "site") }
+            return data
         case .project(let project): return try await data("projects/\(project)/attachments/content", ["path": file.path])
         case .thread(let thread): return try await page("threads/\(thread)/host-files/\(file.path.drop { $0 == "/" })", file)
         case .storage(let thread): return try await page("threads/\(thread)/thread-storage/files/\(file.path)", file)
@@ -648,6 +655,7 @@ nonisolated extension APIError {
         case .http(_, "not_configured"): "В bb не настроено распознавание речи"
         case .http(_, "queued_message_still_waiting"): "Сейчас агента не прервать. Сообщение уйдёт, когда он закончит"
         case .http(_, "awaiting_user_interaction"): "Сначала ответьте на вопрос агента"
+        case .http(_, "site"): "Сайт не отдал файл"
         case .http, .invalidResponse: "bb ответил ошибкой"
         }
     }

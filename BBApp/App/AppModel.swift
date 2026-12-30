@@ -58,11 +58,14 @@ final class AppModel {
     @ObservationIgnored private var device: DeviceCredential?
     @ObservationIgnored private var listRefresh: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
+    /// Номера загрузок списка: последней начатой и последней законченной.
+    @ObservationIgnored private var listLoads = (started: 0, finished: 0)
     @ObservationIgnored private var projectsRefresh = ProjectsRefresh()
     /// Чьи логотипы уже спросили с этого запуска: у агента его может и не быть.
     @ObservationIgnored private var askedLogos: Set<String> = []
     @ObservationIgnored private var logosLoad: Task<Void, Never>?
     @ObservationIgnored private var pendingArchive = PendingArchive()
+    @ObservationIgnored private var pendingEdits = PendingEdits<ThreadSummary, [String: JSONValue]> { $0.with($1) }
     @ObservationIgnored private var isActive = false
     /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
     @ObservationIgnored private var sleptAt: Date? = .now
@@ -406,12 +409,16 @@ final class AppModel {
         markRead(thread)
     }
 
+    /// Тред из списка. Приложение только запустилось: список с диска вот-вот появится, а сервер ответит позже.
+    func listed(_ id: String) async -> ThreadSummary? {
+        dropOldConnections()
+        await cachedList?.value
+        return threads.first { $0.id == id }
+    }
+
     /// Тред со страницы плагина или из уведомления: он может быть и в архиве, тогда его нет в списке.
     func thread(_ id: String) async -> ThreadSummary? {
-        dropOldConnections()
-        // Приложение только запустилось: список с диска вот-вот появится, а сервер ответит позже.
-        await cachedList?.value
-        if let known = threads.first(where: { $0.id == id }) { return known }
+        if let known = await listed(id) { return known }
         do { return try await requireAPI().thread(id) } catch {
             actionError = Self.isGone(error) ? Self.goneThread : (error as? APIError)?.message
             return nil
@@ -425,7 +432,7 @@ final class AppModel {
     func refreshOpened(_ id: String) async {
         let entered = visit.number
         do {
-            let fresh = try await requireAPI().thread(id)
+            let fresh = try await refreshed(id, requireAPI())
             // Успел обновиться весь список, или человек уже ушёл отсюда.
             guard timeline?.threadId == id, visit.number == entered else { return }
             if let index = threads.firstIndex(where: { $0.id == id }) { threads[index] = fresh } else { openedOutsideList = fresh }
@@ -614,8 +621,8 @@ final class AppModel {
 
     /// Копия файла из ленты на телефоне: из неё и миниатюра, и просмотр.
     func localCopy(of file: RemoteFile) async throws -> URL {
-        if let known = RemoteFiles.known(file) { return known }
-        return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file)
+        if let known = RemoteFiles.known(file), RemoteFiles.isCurrent(known, for: file) { return known }
+        return try await freshCopy(of: file)
     }
 
     /// Картинка из вопроса, готовая для системного просмотра.
@@ -847,24 +854,40 @@ final class AppModel {
     }
 
     /// Показывает новые поля сразу, а если сервер отказал, возвращает прежние.
-    private func change(_ thread: ThreadSummary, _ fields: [String: JSONValue], _ call: @escaping (BBAPI) async throws -> Void) {
+    private func change(_ thread: ThreadSummary, _ fields: [String: JSONValue], isQuiet: Bool = false, _ call: @escaping (BBAPI) async throws -> Void) {
         guard let api else { return }
-        let old = fields.reduce(into: [:]) { $0[$1.key] = thread.raw[$1.key] ?? .null }
-        show(fields, on: thread.id)
+        let shown = known(thread.id) ?? thread
+        let edit = pendingEdits.begin(fields, on: shown)
+        show(shown.with(fields))
         Task {
-            do { try await call(api) } catch {
-                show(old, on: thread.id)
-                actionError = (error as? APIError)?.message
+            do {
+                try await call(api)
+                pendingEdits.save(edit)
+            } catch {
+                if isQuiet {
+                    pendingEdits.forget([edit])
+                } else {
+                    if let old = pendingEdits.cancel(edit) { show(old) }
+                    actionError = (error as? APIError)?.message
+                }
             }
             // Тред из поиска или архива в общий список не попадает.
-            if openedOutsideList?.id == thread.id, let fresh = try? await api.thread(thread.id), openedOutsideList?.id == thread.id { openedOutsideList = fresh }
+            if !isQuiet, openedOutsideList?.id == thread.id, let fresh = try? await refreshed(thread.id, api), openedOutsideList?.id == thread.id { openedOutsideList = fresh }
             refreshList()
         }
     }
 
-    private func show(_ fields: [String: JSONValue], on id: String) {
-        if let index = threads.firstIndex(where: { $0.id == id }) { threads[index] = threads[index].with(fields) }
-        if openedOutsideList?.id == id { openedOutsideList = openedOutsideList?.with(fields) }
+    private func show(_ thread: ThreadSummary) {
+        if let index = threads.firstIndex(where: { $0.id == thread.id }) { threads[index] = thread }
+        if openedOutsideList?.id == thread.id { openedOutsideList = thread }
+    }
+
+    /// Свежий тред с сервера вместе с правками, которых тот ещё не знает.
+    private func refreshed(_ id: String, _ api: BBAPI) async throws -> ThreadSummary {
+        let saved = pendingEdits.saved
+        let fresh = try await api.thread(id)
+        pendingEdits.learn([fresh])
+        return pendingEdits.shown(fresh, knowing: saved)
     }
 
     func unarchive(_ thread: ThreadSummary) async throws {
@@ -880,14 +903,7 @@ final class AppModel {
     private static var now: JSONValue { .int(Int(Date.now.timeIntervalSince1970 * 1000)) }
 
     private func perform(_ action: BBAPI.ThreadAction, on thread: ThreadSummary, fields: [String: JSONValue], isQuiet: Bool = false) {
-        guard let api else { return }
-        if let index = threads.firstIndex(where: { $0.id == thread.id }) { threads[index] = threads[index].with(fields) }
-        Task {
-            do { try await api.perform(action, thread: thread.id) } catch {
-                if !isQuiet { actionError = (error as? APIError)?.message }
-            }
-            refreshList()
-        }
+        change(thread, fields, isQuiet: isQuiet) { try await $0.perform(action, thread: thread.id) }
     }
 
     /// Вопросы ждущих тредов для дома и «Сегодня».
@@ -932,7 +948,17 @@ final class AppModel {
         }
     }
 
+    /// Список потянули: кружок крутится, пока не закончится загрузка, начатая уже после этого.
+    func reloadList() async {
+        let target = listLoads.started + 1
+        refreshList(withProjects: true)
+        while listLoads.finished < target, listRefresh != nil, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     private func loadList(_ api: BBAPI) async {
+        listLoads.started += 1
+        let number = listLoads.started
+        defer { listLoads.finished = max(listLoads.finished, number) }
         let added = addedProjects, knownFolders = folders, asksProjects = projectsRefresh.begin(at: .now)
         var hasProjects = !asksProjects
         defer { if !hasProjects { projectsRefresh.failed(at: .now) } }
@@ -940,14 +966,16 @@ final class AppModel {
             async let nextProjects = asksProjects ? try? api.projects() : nil
             async let nextFolders = asksProjects ? try? api.folders(known: knownFolders) : nil
             let asked = Date.now
-            let archived = pendingArchive.confirmed
+            let archived = pendingArchive.confirmed, saved = pendingEdits.saved
             let loaded = try await api.threads()
             guard !Task.isCancelled else { return }
             pendingArchive.forget(archived)
             let changed = await ThreadSummary.changes(in: loaded.filter { !pendingArchive.hides($0.id) }, since: threads)
             guard !Task.isCancelled else { return }
-            // Пока сравнивали, тред могли смахнуть.
-            let next = (changed ?? loaded).filter { !pendingArchive.hides($0.id) }
+            pendingEdits.forget(saved)
+            pendingEdits.learn(loaded)
+            // Пока сравнивали, тред могли смахнуть или изменить.
+            let next = (changed ?? loaded).filter { !pendingArchive.hides($0.id) }.map { pendingEdits.shown($0) }
             let shown = openThread
             if changed != nil { threads = next }
             if failedTurn != nil || next.contains(where: { $0.id == timeline?.threadId && $0.activity == .failed }) { refreshDetails() }

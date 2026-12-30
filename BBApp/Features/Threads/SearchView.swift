@@ -173,6 +173,8 @@ struct ArchiveView: View {
     @State private var error: APIError?
     @State private var query = ""
     @State private var search = SearchQuery()
+    /// Свой: сообщение экрана под листом не видно.
+    @State private var problem: String?
     let open: (ThreadSummary) -> Void
 
     var body: some View {
@@ -204,6 +206,7 @@ struct ArchiveView: View {
             .navigationTitle("Архив")
             .navigationBarTitleDisplayMode(.inline)
         }
+        .alert(problem ?? "", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("Понятно") {} }
         .task {
             do { threads = try await model.archivedThreads() } catch { self.error = error as? APIError }
         }
@@ -235,7 +238,7 @@ struct ArchiveView: View {
                 try await model.unarchive(thread)
                 threads?.removeAll { $0.id == thread.id }
                 search.remove(thread.id)
-            } catch { model.actionError = (error as? APIError)?.message }
+            } catch { problem = (error as? APIError)?.message }
         }
     }
 }

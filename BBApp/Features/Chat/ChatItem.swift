@@ -18,6 +18,8 @@ nonisolated struct ChatItem: Hashable, Identifiable, Sendable {
     let id: String
     let content: Content
     var edit: MessageEdit?
+    /// Когда ответ написан.
+    var date: Date?
 
     /// С этого начинается ход. Сообщение другого агента начинает его так же, как сообщение человека.
     var isUser: Bool {
@@ -92,10 +94,11 @@ nonisolated struct ChatFeed: Hashable, Sendable {
             let detail = details.first { $0["path"]?.string == path }
             return RemoteFile(place: place(path), path: path, name: detail?["name"]?.string, size: detail?["sizeBytes"]?.int)
         }
+        let all = (web + images + files).map { $0.mentioned(at: row.moment) }
         if let text = row.agentText {
-            return ChatItem(id: row.id, content: .agent(text: text, files: web + images + files, sender: row.raw["senderThreadId"]?.string))
+            return ChatItem(id: row.id, content: .agent(text: text, files: all, sender: row.raw["senderThreadId"]?.string))
         }
-        return ChatItem(id: row.id, content: .user(text: row.userText ?? "", files: web + images + files,
+        return ChatItem(id: row.id, content: .user(text: row.userText ?? "", files: all,
                                                    isPending: row.raw["turnRequest"]?["status"]?.string == "pending"),
                         edit: isEditable ? row.edit : nil)
     }
@@ -103,18 +106,20 @@ nonisolated struct ChatFeed: Hashable, Sendable {
     private static func answer(_ rows: [TimelineRow], startedAt: Date?, isActive: Bool, folds: Bool) -> [ChatItem] {
         var items: [ChatItem] = []
         var work: [TimelineRow] = []
+        /// Первый шаг группы, даже если он ещё идёт: по нему раскрытую группу узнают, когда он закончится и встанет перед остальными.
+        var start: String?
         func flush() {
-            defer { work = [] }
+            defer { (work, start) = ([], nil) }
             let steps = work.compactMap(WorkStep.init)
-            guard let first = work.first, !steps.isEmpty else { return }
-            items.append(ChatItem(id: "work-" + first.id, content: .work(summary: WorkSummary(work).text, steps: steps)))
+            guard let start, !steps.isEmpty else { return }
+            items.append(ChatItem(id: "work-" + start, content: .work(summary: WorkSummary(work).text, steps: steps)))
         }
         for row in rows {
             switch (row.kind, row.raw["role"]?.string, row.raw["systemKind"]?.string) {
             case ("conversation", "assistant", _):
                 guard let text = row.raw["text"]?.string, !text.isEmpty else { continue }
                 flush()
-                items.append(ChatItem(id: row.id, content: .assistant(text: text, isFinal: false)))
+                items.append(ChatItem(id: row.id, content: .assistant(text: text, isFinal: false), date: row.moment))
             case ("conversation", _, _):
                 let events = row.subthreadEvents
                 guard !events.isEmpty else { continue }
@@ -134,6 +139,7 @@ nonisolated struct ChatFeed: Hashable, Sendable {
                 flush()
                 items.append(ChatItem(id: row.id, content: .turn(title: worked(from: row.raw["startedAt"]?.date, to: row.raw["completedAt"]?.date), items: [])))
             default:
+                start = start ?? row.id
                 // Незаконченный шаг виден в живой строке внизу.
                 if isActive, row.raw["status"]?.string == "pending" { continue }
                 work.append(row)
@@ -142,7 +148,7 @@ nonisolated struct ChatFeed: Hashable, Sendable {
         flush()
         guard !isActive, let last = items.lastIndex(where: { if case .assistant = $0.content { true } else { false } }),
               case .assistant(let text, _) = items[last].content else { return items }
-        items[last] = ChatItem(id: items[last].id, content: .assistant(text: text, isFinal: true))
+        items[last] = ChatItem(id: items[last].id, content: .assistant(text: text, isFinal: true), date: items[last].date)
         let body = Array(items[..<last])
         guard folds, body.contains(where: { if case .work = $0.content { true } else { false } }) else { return items }
         let title = worked(from: startedAt ?? rows.first?.moment, to: rows.last?.end)
@@ -265,7 +271,7 @@ nonisolated struct WorkStep: Hashable, Identifiable, Sendable {
         }
         isFailed = raw["status"]?.string == "error"
         image = if raw["workKind"]?.string == "image-view", let path = raw["path"]?.string, path.hasPrefix("/"), let thread = raw["threadId"]?.string {
-            RemoteFile(place: .thread(thread), path: path)
+            RemoteFile(place: .thread(thread), path: path).mentioned(at: row.moment)
         } else { nil }
     }
 
