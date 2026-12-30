@@ -17,8 +17,9 @@ const HOSTS = { production: "https://api.push.apple.com", sandbox: "https://api.
 const DEAD = new Set(["Unregistered", "BadDeviceToken", "DeviceTokenNotForTopic", "ExpiredToken"]);
 const DAY = 24 * 3600;
 const TIMEOUT = 15_000;
-/// Больше не помещается: APNs принимает до 4 КБ вместе с текстом.
 const READ_LIMIT = 40;
+/// Уведомление больше этого APNs не принимает совсем.
+const PAYLOAD_LIMIT = 4096;
 
 // Подписи самого плагина. Названия тредов и слова агента идут как есть.
 const RUSSIAN = new Map(Object.entries({
@@ -79,8 +80,38 @@ export function apnsRequest(message, bundleId, now = Date.now(), read = {}) {
       "apns-priority": isSilent ? "5" : "10",
       "apns-expiration": String(Math.floor(now / 1000) + DAY),
     },
-    payload: { ...data, at: now, ...(Object.keys(read).length ? { read } : {}), aps },
+    payload: fitted({ ...data, at: now, ...(Object.keys(read).length ? { read: { ...read } } : {}), aps }),
   };
+}
+
+const letters = new Intl.Segmenter("ru", { granularity: "grapheme" });
+
+/// Длинный текст режется с конца, но сначала не до пустоты: старые отметки о прочитанном нужны меньше, чем первые слова.
+function fitted(payload) {
+  const size = () => Buffer.byteLength(JSON.stringify(payload));
+  const { alert } = payload.aps;
+  const shorten = (key, least) => {
+    if (!alert || size() <= PAYLOAD_LIMIT) return;
+    const parts = Array.from(letters.segment(alert[key]), ({ segment }) => segment);
+    let [fits, over] = [Math.min(least, parts.length), parts.length];
+    if (fits === over) return;
+    const cut = (count) => { alert[key] = `${parts.slice(0, count).join("").trimEnd()}…`; };
+    while (over - fits > 1) {
+      const middle = (fits + over) >> 1;
+      cut(middle);
+      if (size() <= PAYLOAD_LIMIT) fits = middle; else over = middle;
+    }
+    cut(fits);
+  };
+  shorten("body", 200);
+  for (const [id] of Object.entries(payload.read ?? {}).sort((a, b) => a[1] - b[1])) {
+    if (size() <= PAYLOAD_LIMIT) break;
+    delete payload.read[id];
+  }
+  if (payload.read && Object.keys(payload.read).length === 0) delete payload.read;
+  shorten("title", 40);
+  shorten("body", 0);
+  return payload;
 }
 
 /// Apple просит обновлять подпись не чаще раза в 20 минут и не реже раза в час.
