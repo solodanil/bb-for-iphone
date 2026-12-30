@@ -201,6 +201,8 @@ private struct NewTaskView: View {
 
     private var isSending: Bool { model.pages.sending.contains("new-task") }
     private var name: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var details: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isEmpty: Bool { name.isEmpty && details.isEmpty }
 
     var body: some View {
         @Bindable var pages = model.pages
@@ -224,20 +226,20 @@ private struct NewTaskView: View {
             .navigationTitle("Новая задача")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { if name.isEmpty { dismiss() } else { isAsking = true } } }
+                ToolbarItem(placement: .cancellationAction) { Button("Отмена") { if isEmpty { dismiss() } else { isAsking = true } } }
                 ToolbarItem(placement: .confirmationAction) { Button("Создать") { create() }.disabled(name.isEmpty || isSending) }
             }
             .confirmationDialog("Удалить черновик задачи?", isPresented: $isAsking, titleVisibility: .visible) { Button("Удалить", role: .destructive) { dismiss() } }
             .alert(pages.actionError ?? "", isPresented: Binding { pages.actionError != nil } set: { if !$0 { pages.actionError = nil } }) { Button("Понятно") {} }
         }
         .tint(BBColor.text)
-        .interactiveDismissDisabled(!name.isEmpty)
+        .interactiveDismissDisabled(!isEmpty)
         .onAppear { isFocused = true }
     }
 
     private func create() {
         Task {
-            guard let task = await model.pages.createTask(name, text: text.trimmingCharacters(in: .whitespacesAndNewlines), project: project) else { return }
+            guard let task = await model.pages.createTask(name, text: details, project: project) else { return }
             dismiss()
             created(task)
         }
