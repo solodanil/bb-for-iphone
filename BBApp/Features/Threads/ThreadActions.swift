@@ -33,9 +33,7 @@ struct ThreadActions: View {
         }
         Section {
             Button { model.archive(thread); onArchive() } label: { Label("В архив", image: "ui-archive") }
-            Button(role: .destructive) {
-                Task { if let hasSubthreads = await model.hasSubthreads(thread) { ask(.delete(thread, hasSubthreads: hasSubthreads)) } }
-            } label: { Label("Удалить", systemImage: "trash") }
+            Button(role: .destructive) { ask(.delete(thread)) } label: { Label("Удалить", systemImage: "trash") }
         }
     }
 }
@@ -53,7 +51,7 @@ extension ThreadSummary.ParentNotifications {
 /// Меню закрывается раньше, чем человек ответит, поэтому вопрос показывает экран под ним.
 enum ThreadQuestion {
     case rename(ThreadSummary)
-    case delete(ThreadSummary, hasSubthreads: Bool)
+    case delete(ThreadSummary)
 }
 
 extension EnvironmentValues {
@@ -70,17 +68,28 @@ private struct ThreadQuestions: ViewModifier {
     @State private var renamed: ThreadSummary?
     @State private var title = ""
     @State private var deleted: (thread: ThreadSummary, hasSubthreads: Bool)?
+    /// Узнаём у сервера, есть ли сабтреды: вопрос об удалении зависит от ответа.
+    @State private var checking: String?
 
     func body(content: Content) -> some View {
         content
             .environment(\.askAboutThread) { question in
                 switch question {
                 case .rename(let thread):
+                    checking = nil
                     title = thread.title
                     renamed = thread
-                case .delete(let thread, let hasSubthreads): deleted = (thread, hasSubthreads)
+                case .delete(let thread):
+                    checking = thread.id
+                    Task {
+                        let hasSubthreads = await model.hasSubthreads(thread)
+                        guard checking == thread.id else { return }
+                        checking = nil
+                        if let hasSubthreads { deleted = (thread, hasSubthreads) }
+                    }
                 }
             }
+            .overlay { BusyMark(isShown: checking != nil, title: "Проверяю сабтреды") }
             .alert("Название треда", isPresented: Binding { renamed != nil } set: { if !$0 { renamed = nil } }, presenting: renamed) { thread in
                 TextField("Название", text: $title)
                 Button("Отмена", role: .cancel) {}
