@@ -136,6 +136,41 @@ struct DiskCacheTests {
         await cache.clear()
         #expect(!FileManager.default.fileExists(atPath: root.path))
     }
+
+    @Test func draftsComeBackWithTheirFiles() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = URL.temporaryDirectory.appending(path: UUID().uuidString + ".md")
+        try Data("привет".utf8).write(to: source)
+        let kept = try await AttachmentFiles.addFile(source)
+        defer { AttachmentFiles.remove([kept]) }
+        let lost = Attachment(name: "b.md", mimeType: "text/markdown", size: 1)
+        let cache = DiskCache(root: root)
+        #expect(try await cache.unsent().drafts == Drafts.Saved())
+        await cache.save(drafts: Drafts.Saved(texts: ["t": "текст"], files: ["t": [kept, lost], "u": [lost]]))
+        await cache.save(outbox: [OutgoingMessage(threadId: "t", text: "в пути", afterSequence: 1)])
+        let saved = try await cache.unsent()
+        #expect(saved.drafts == Drafts.Saved(texts: ["t": "текст"], files: ["t": [kept]]), "без файла на диске вложения нет")
+        #expect(saved.outbox.map(\.text) == ["в пути"])
+    }
+
+    /// Прошлая версия хранила только текст.
+    @Test func oldDraftsAreStillRead() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data(#"{"version":2,"value":{"new":"Собери"}}"#.utf8).write(to: root.appending(path: "drafts.json"))
+        #expect(try await DiskCache(root: root).unsent().drafts == Drafts.Saved(texts: ["new": "Собери"]))
+    }
+
+    @Test func unreadableIsNotEmpty() async throws {
+        let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Папку, как и файл на заблокированном телефоне, видно, но не прочитать.
+        try FileManager.default.createDirectory(at: root.appending(path: "drafts.json"), withIntermediateDirectories: true)
+        let cache = DiskCache(root: root)
+        await #expect(throws: (any Error).self) { try await cache.unsent() }
+    }
 }
 
 struct ChatItemTests {

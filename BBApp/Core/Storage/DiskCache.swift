@@ -33,14 +33,26 @@ actor DiskCache {
     func folders() -> ProjectFolders? { read("folders").flatMap(ProjectFolders.init) }
     func save(folders: ProjectFolders) { write(folders.raw, to: "folders") }
 
+    /// Очередь и черновики. Бросает, если файл есть, но прочитать его нельзя: телефон заблокирован, и это не то же самое, что пусто.
+    func unsent() throws -> (outbox: [OutgoingMessage], drafts: Drafts.Saved) {
+        let outbox = (try check("outbox")?.array ?? []).compactMap(OutgoingMessage.init)
+        let texts = try check("drafts")?.object?.compactMapValues(\.string) ?? [:]
+        let files = try check("draft-files")?.object ?? [:]
+        // Запись без файла прикрепить уже не к чему.
+        let kept = files.mapValues { ($0.array ?? []).compactMap(Attachment.init).filter { FileManager.default.fileExists(atPath: $0.file.path) } }
+        return (outbox, Drafts.Saved(texts: texts, files: kept.filter { !$0.value.isEmpty }))
+    }
+
     func agentLogos() -> [AgentLogo] { (read("agent-logos")?.array ?? []).compactMap(AgentLogo.init) }
     func save(agentLogos: [AgentLogo]) { write(.array(agentLogos.map(\.json)), to: "agent-logos") }
 
-    func outbox() -> [OutgoingMessage] { (read("outbox")?.array ?? []).compactMap(OutgoingMessage.init) }
     func save(outbox: [OutgoingMessage]) { write(.array(outbox.map(\.json)), to: "outbox") }
 
-    func drafts() -> [String: String] { read("drafts")?.object?.compactMapValues(\.string) ?? [:] }
-    func save(drafts: [String: String]) { write(.object(drafts.mapValues(JSONValue.string)), to: "drafts") }
+    func save(drafts: Drafts.Saved) {
+        write(.object(drafts.texts.mapValues(JSONValue.string)), to: "drafts")
+        // Отдельно от текста: прежний файл черновиков читается как раньше.
+        write(.object(drafts.files.mapValues { .array($0.map(\.json)) }), to: "draft-files")
+    }
 
     func timeline(thread id: String) -> TimelineWindow? { read(Self.name(id)).flatMap(TimelineWindow.init) }
 
@@ -57,9 +69,12 @@ actor DiskCache {
 
     private func url(_ name: String) -> URL { root.appending(path: name + ".json") }
 
-    private func read(_ name: String) -> JSONValue? {
-        guard let data = try? Data(contentsOf: url(name)), let file = try? JSONValue(data: data),
-              file["version"]?.int == Self.version else { return nil }
+    private func read(_ name: String) -> JSONValue? { try? check(name) }
+
+    private func check(_ name: String) throws -> JSONValue? {
+        guard FileManager.default.fileExists(atPath: url(name).path) else { return nil }
+        let data = try Data(contentsOf: url(name))
+        guard let file = try? JSONValue(data: data), file["version"]?.int == Self.version else { return nil }
         return file["value"]
     }
 

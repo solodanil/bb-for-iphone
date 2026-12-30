@@ -38,6 +38,7 @@ struct WidgetsView: View {
         }
         .onAppear { text = model.draft(for: Self.draft) }
         .onChange(of: text) { model.setDraft(text, for: Self.draft) }
+        .onChange(of: model.drafts.revision) { text = model.draft(for: Self.draft) }
         .confirmationDialog("Удалить виджет «\(removing?.name ?? "")»?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, titleVisibility: .visible, presenting: removing) { widget in
             Button("Удалить", role: .destructive) { Task { await model.pages.removeWidget(widget) } }
         } message: { _ in

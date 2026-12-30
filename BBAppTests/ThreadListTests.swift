@@ -210,6 +210,95 @@ struct ThreadTreeTests {
         #expect(outbox.messages.map(\.afterSequence) == [3, 10])
     }
 
+    @Test func messageBehindABusyPumpIsSavedAtOnce() async throws {
+        var saved: [String] = []
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let outbox = Outbox(source: .init(
+            upload: { _, _ in .null },
+            send: { _ in
+                for await _ in gate { break }
+                return .sent(sequence: nil)
+            },
+            isDelivered: { _ in false }, save: { saved = $0.map(\.text) }, queueChanged: { _, _ in }
+        ))
+        outbox.send("раз", to: "t", afterSequence: 0)
+        try await settle { outbox.messages.first?.firstAttemptAt != nil }
+        await outbox.send("два", to: "t", afterSequence: 0).value
+        #expect(saved == ["раз", "два"])
+        open.finish()
+        try await settle { outbox.messages.isEmpty && saved.isEmpty }
+    }
+
+    @Test func cancelledRequestIsRepeated() async throws {
+        var attempts = 0, awake = 0, slept: [Int] = []
+        let outbox = Outbox(source: .init(
+            upload: { _, _ in .null },
+            send: { _ in
+                attempts += 1
+                if attempts == 1 { throw CancellationError() }
+                return .sent(sequence: nil)
+            },
+            isDelivered: { _ in false }, save: { _ in }, queueChanged: { _, _ in },
+            stayAwake: {
+                awake += 1
+                var isOver = false
+                return {
+                    if !isOver { awake -= 1 }
+                    isOver = true
+                }
+            }
+        ), retryDelay: { _ in
+            slept.append(attempts)
+            return .milliseconds(20)
+        })
+        outbox.send("привет", to: "t", afterSequence: 0)
+        try await settle { outbox.sleeping == ["t"] }
+        #expect(awake == 0, "пока ждём связи, время в фоне не держим")
+        try await settle { outbox.messages.isEmpty && awake == 0 }
+        #expect(attempts == 2 && slept == [1])
+    }
+
+    /// Связь вернулась, пока насос спал: старый не должен занять место нового.
+    @Test func wakeStartsOverWithoutSecondCopy() async throws {
+        let server = Server()
+        server.results = [.failure(.network)]
+        var delay = Duration.seconds(60)
+        let outbox = Outbox(source: .init(
+            upload: { _, _ in .null },
+            send: { message in
+                server.sent.append(message.id)
+                return try (server.results.isEmpty ? .success(.sent(sequence: nil)) : server.results.removeFirst()).get()
+            },
+            isDelivered: { _ in false }, save: { _ in }, queueChanged: { _, _ in }
+        ), retryDelay: { _ in delay })
+        outbox.send("раз", to: "t", afterSequence: 0)
+        try await settle { outbox.sleeping == ["t"] }
+        delay = .milliseconds(5)
+        outbox.wake()
+        try await settle { outbox.messages.isEmpty }
+        outbox.send("два", to: "t", afterSequence: 0)
+        try await settle { outbox.messages.isEmpty }
+        #expect(server.sent.count == 3)
+    }
+
+    /// Телефон заблокирован, прежняя очередь ещё не прочитана.
+    @Test func nothingIsWrittenBeforeTheOldQueueIsRead() async throws {
+        var saved: [[String]] = [], sent: [String] = []
+        let outbox = Outbox(source: .init(
+            upload: { _, _ in .null },
+            send: { message in
+                sent.append(message.text)
+                return .sent(sequence: nil)
+            },
+            isDelivered: { _ in false }, save: { saved.append($0.map(\.text)) }, queueChanged: { _, _ in }
+        ), waitsForRestore: true)
+        await outbox.send("новое", to: "t", afterSequence: 0).value
+        #expect(saved.isEmpty && sent.isEmpty)
+        outbox.restore([OutgoingMessage(threadId: "t", text: "старое", afterSequence: 0)])
+        try await settle { outbox.messages.isEmpty }
+        #expect(saved.first == ["старое", "новое"] && sent == ["старое", "новое"])
+    }
+
     @Test func recognizesItselfInTheTimeline() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         func row(_ text: String, seq: Int, after seconds: Double = 1, initiator: String = "user") -> TimelineRow {

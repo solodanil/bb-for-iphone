@@ -123,6 +123,8 @@ final class Outbox {
         var save: ([OutgoingMessage]) async -> Void
         /// Очередь треда изменилась; если известна новая строка, она приходит вместе с этим.
         var queueChanged: (String, QueuedMessage?) -> Void
+        /// Просит у системы время в фоне и возвращает, чем его закончить. Если время отнимут раньше, запрос повторится сам.
+        var stayAwake: () -> () -> Void = { return {} }
     }
 
     /// Сервер помнит ключ 60 секунд, берём с запасом.
@@ -138,9 +140,15 @@ final class Outbox {
     @ObservationIgnored private var queuedAs: [String: String] = [:]
     /// Треды, где отправка ждёт связи.
     private(set) var sleeping: Set<String> = []
+    /// Пока прежняя очередь не прочитана с диска, ничего не пишем и не отправляем: новое затёрло бы её или обогнало.
+    @ObservationIgnored private var isRestored: Bool
+    @ObservationIgnored private let waitsForRestore: Bool
+    @ObservationIgnored private var saving: Task<Void, Never>?
 
-    init(source: Source, retryDelay: @escaping (Int) -> Duration = { .seconds(min(15, 1 << min($0, 4))) }) {
+    init(source: Source, waitsForRestore: Bool = false, retryDelay: @escaping (Int) -> Duration = { .seconds(min(15, 1 << min($0, 4))) }) {
         self.source = source
+        self.waitsForRestore = waitsForRestore
+        isRestored = !waitsForRestore
         self.retryDelay = retryDelay
     }
 
@@ -167,13 +175,20 @@ final class Outbox {
     func restore(_ saved: [OutgoingMessage]) {
         let known = Set(messages.map(\.id))
         messages = saved.filter { !known.contains($0.id) } + messages
+        isRestored = true
+        persist()
         for thread in Set(messages.map(\.threadId)) { pump(thread) }
     }
 
+    /// Возвращает запись на диск: пока она не закончилась, набранное ещё нельзя забывать.
+    @discardableResult
     func send(_ text: String, attachments: [Attachment] = [], steers: Bool = false, expectsQueue: Bool = false, pick: ModelPick? = nil,
-              to thread: String, afterSequence: Int) {
+              to thread: String, afterSequence: Int) -> Task<Void, Never> {
         messages.append(OutgoingMessage(threadId: thread, text: text, attachments: attachments, steers: steers, expectsQueue: expectsQueue, pick: pick, afterSequence: afterSequence))
+        // Насос может быть занят предыдущим сообщением или ждать связи, а черновик уже стёрт.
+        let saving = persist()
         pump(thread)
+        return saving
     }
 
     func retry(_ id: String) {
@@ -181,6 +196,7 @@ final class Outbox {
         messages[index].state = .sending
         // Повторяют из ленты: там сообщение и остаётся.
         messages[index].expectsQueue = false
+        persist()
         pump(messages[index].threadId)
     }
 
@@ -215,6 +231,7 @@ final class Outbox {
         reached = [:]
         queuedAs = [:]
         messages = []
+        isRestored = !waitsForRestore
     }
 
     /// Лента дошла до отправленных сообщений: теперь их показывает она.
@@ -229,7 +246,7 @@ final class Outbox {
     }
 
     private func pump(_ thread: String) {
-        guard pumps[thread] == nil, next(thread) != nil else { return }
+        guard isRestored, pumps[thread] == nil, next(thread) != nil else { return }
         pumps[thread] = Task { [weak self] in await self?.run(thread) }
     }
 
@@ -237,9 +254,11 @@ final class Outbox {
 
     private func run(_ thread: String) async {
         var failures = 0
+        var finish = source.stayAwake()
+        defer { finish() }
         while let message = next(thread) {
             do {
-                await source.save(messages)
+                await persist().value
                 guard !Task.isCancelled else { return }
                 for (index, attachment) in message.attachments.enumerated() where attachment.uploaded == nil {
                     let uploaded = try await source.upload(attachment, message)
@@ -258,7 +277,7 @@ final class Outbox {
                 } else if ready.firstAttemptAt == nil {
                     update(message.id) { $0.firstAttemptAt = .now }
                 }
-                await source.save(messages)
+                await persist().value
                 guard !Task.isCancelled else { return }
                 switch try await source.send(ready) {
                 case .sent(let sequence?): accept(message, at: sequence)
@@ -271,16 +290,18 @@ final class Outbox {
                 }
                 persist()
                 failures = 0
-            } catch is CancellationError {
-                return
             } catch let error as APIError where !error.isTransient {
                 update(message.id) { $0.state = .failed(error.message) }
                 persist()
             } catch {
+                // Отменили сам насос: на его месте уже новый. Отменённый запрос, например при продлении сессии, — обычный обрыв.
+                guard !Task.isCancelled else { return }
                 sleeping.insert(thread)
+                finish()
                 try? await Task.sleep(for: retryDelay(failures))
                 guard !Task.isCancelled else { return }
                 sleeping.remove(thread)
+                finish = source.stayAwake()
                 failures += 1
             }
         }
@@ -304,8 +325,16 @@ final class Outbox {
         change(&messages[index])
     }
 
-    private func persist() {
-        let messages = messages
-        Task { await source.save(messages) }
+    /// Записи идут по одной и берут свежую очередь: старая копия не ляжет поверх новой.
+    @discardableResult
+    private func persist() -> Task<Void, Never> {
+        let previous = saving
+        let next = Task {
+            await previous?.value
+            guard isRestored else { return }
+            await source.save(messages)
+        }
+        saving = next
+        return next
     }
 }

@@ -95,6 +95,7 @@ struct HomeView: View {
             // Во время отправки проект подбирает сама отправка.
             if !model.isCreating { model.newThreadProject.textChanged(text) }
         }
+        .onChange(of: model.drafts.revision) { text = model.draft(for: AppModel.newThreadDraft) }
         .onChange(of: isDictating) { if isDictating { model.newThreadProject.prepare() } }
         // Список ещё ехал, когда дом открыли: заполняем ряд, как только стало чем.
         .onChange(of: [model.threads.count, model.projects.count]) { if shelf.projects.isEmpty { arrange() } }
@@ -114,7 +115,7 @@ struct HomeView: View {
 
     private var isVisible: Bool { !isCovered && scenePhase != .background }
     private var isDictating: Bool { model.dictation.states[AppModel.newThreadDraft] != nil }
-    private var hasFiles: Bool { model.hasFiles(in: AppModel.newThreadDraft) }
+    private var hasFiles: Bool { model.drafts.hasFiles(in: AppModel.newThreadDraft) }
 
     /// Диктовка и экран проектов прячут клавиатуру, но сообщение всё ещё пишется.
     private var isWriting: Bool { isFocused || isStarting || isChoosing || isDictating || model.isCreating || hasFiles }
@@ -280,12 +281,13 @@ struct HomeView: View {
 
     private func send() {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !message.isEmpty || hasFiles else { return }
+        guard !message.isEmpty || hasFiles, !model.drafts.isPreparing(AppModel.newThreadDraft) else { return }
+        let place = model.place
         Task {
-            if let thread = await model.createThread(message) {
-                text = ""
-                open(thread)
-            }
+            guard let thread = await model.createThread(message) else { return }
+            text = model.draft(for: AppModel.newThreadDraft)
+            // Пока тред создавался, могли уйти отсюда: тогда он просто появится в списке.
+            if model.place == place, !isPicking { open(thread) }
         }
     }
 }

@@ -47,7 +47,7 @@ nonisolated enum PastedFile {
             defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
             return try await AttachmentFiles.addFile(file, id: id)
         }
-        return PendingFile(id: id, name: name, isImage: UTType(type)?.conforms(to: .image) == true) { try await reading.value }
+        return PendingFile(id: id, name: name, isImage: UTType(type)?.conforms(to: .image) == true) { _ in try await reading.value }
     }
 
     /// Система убирает свой файл, как только вернётся обработчик, поэтому забираем его внутри.

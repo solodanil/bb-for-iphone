@@ -100,7 +100,7 @@ struct PastedFileTests {
         }
         let pending = try #require(PastedFile.pending(provider))
         #expect(pending.name == "Счёт.pdf" && !pending.isImage)
-        let file = try await pending.load()
+        let file = try await pending.prepare(pending.id)
         defer { AttachmentFiles.remove([file]) }
         #expect(file.id == pending.id && file.name == "Счёт.pdf" && file.mimeType == "application/pdf" && file.size == 4)
         #expect(try Data(contentsOf: file.file) == Data("%PDF".utf8))

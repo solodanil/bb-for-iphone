@@ -67,7 +67,14 @@ struct Composer: View {
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 6)
-        .onChange(of: model.dictation.results[key], initial: true) { takeDictation() }
+        .onChange(of: model.dictation.results[key]) { takeDictation() }
+        .onAppear { model.fieldAppeared(key) }
+        .onDisappear { model.dictation.fieldDisappeared(key) }
+        // В том же поле начали или закончили правку.
+        .onChange(of: key) { old, new in
+            model.dictation.fieldDisappeared(old)
+            model.fieldAppeared(new)
+        }
     }
 
     private var field: some View {
@@ -148,17 +155,21 @@ struct Composer: View {
             guard !items.isEmpty else { return }
             photos = []
             attach(items.map { item in
-                { try await AttachmentFiles.addImage(try await item.loadTransferable(type: Data.self) ?? Data()) }
+                PendingFile { try await AttachmentFiles.addImage(try await item.loadTransferable(type: Data.self) ?? Data(), id: $0) }
             })
         }
         .fileImporter(isPresented: shows(.files), allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             guard let urls = try? result.get() else { return }
-            attach(urls.map { url in { try await AttachmentFiles.addFile(url) } })
+            attach(urls.map { url in
+                PendingFile(name: url.lastPathComponent, isImage: UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true) {
+                    try await AttachmentFiles.addFile(url, id: $0)
+                }
+            })
         }
         .fullScreenCover(isPresented: shows(.camera)) {
             CameraPicker { image in
                 guard let image else { return }
-                attach([{ try await AttachmentFiles.addImage(image.jpegData(compressionQuality: 0.95) ?? Data()) }])
+                attach([Self.picture(image)])
             }
             .ignoresSafeArea()
         }
@@ -168,18 +179,19 @@ struct Composer: View {
 
     private struct DraftFile: Identifiable {
         let id: String
-        let attachment: Attachment?
+        var attachment: Attachment?
         var pending: PendingFile?
+        var name: String { attachment?.name ?? pending?.name ?? "" }
     }
 
-    private var attachments: [Attachment] { model.draftAttachments[key] ?? [] }
-    private var pending: [PendingFile] { model.pendingFiles[key] ?? [] }
-    private var files: [DraftFile] { attachments.map { DraftFile(id: $0.id, attachment: $0) } + pending.map { DraftFile(id: $0.id, attachment: nil, pending: $0) } }
+    private var attachments: [Attachment] { model.drafts.files[key] ?? [] }
+    private var pending: [PendingFile] { model.drafts.pending[key] ?? [] }
+    private var files: [DraftFile] { attachments.map { DraftFile(id: $0.id, attachment: $0) } + pending.map { DraftFile(id: $0.id, pending: $0) } }
     private var ghost: String? { text.isEmpty ? suggestion : nil }
     private var needsExpansion: Bool { ComposerFit.needsExpansion(ghost ?? text, width: width, wasExpanded: ghost == nil && wasExpanded) }
     private var isExpanded: Bool { !files.isEmpty || needsExpansion }
     private var radius: CGFloat { isExpanded ? 28 : 26 }
-    /// Без последнего снимка сообщение не уходит: ждём, пока его файл будет готов.
+    /// Без последнего файла сообщение не уходит: ждём, пока он будет готов.
     private var canSend: Bool { pending.isEmpty && hasContent }
     private var hasContent: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !files.isEmpty }
 
@@ -275,7 +287,7 @@ struct Composer: View {
                 .foregroundStyle(BBColor.text)
                 .focused(isFocused)
                 .disabled(!allowsText)
-                .background { PasteCatcher(isEnabled: allowsFiles) { model.attach($0, to: key) }.accessibilityHidden(true) }
+                .background { PasteCatcher(isEnabled: allowsFiles) { attach($0) }.accessibilityHidden(true) }
                 .animation(nil, value: form)
                 .accessibilityIdentifier("composer")
                 .background { CaretRoom().accessibilityHidden(true) }
@@ -396,7 +408,9 @@ struct Composer: View {
 
     private func take(_ fliers: [AttachmentStage.Flier]) {
         for flier in fliers where !stage.fliers.contains(where: { $0.id == flier.id }) { stage.fliers.append(flier) }
-        model.attach(fliers.map { flier in PendingFile(id: flier.id, preview: flier.image) { try await AttachmentFiles.addImage(try await PhotoLibrary.data(flier.asset), id: flier.id) } }, to: key)
+        attach(fliers.map { flier in
+            PendingFile(id: flier.id, preview: flier.image) { try await AttachmentFiles.addImage(try await PhotoLibrary.data(flier.asset), id: $0) }
+        })
         stage.land(Set(fliers.map(\.id)))
     }
 
@@ -405,7 +419,7 @@ struct Composer: View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(files) { file in
-                    LocalAttachmentTile(attachment: file.attachment, preview: file.pending?.preview, pendingName: file.pending?.isImage == false ? file.pending?.name : nil)
+                    LocalAttachmentTile(attachment: file.attachment, pending: file.pending)
                         .anchorPreference(key: TileAnchors.self, value: .bounds) { [file.id: $0] }
                         // Снимок ещё летит сюда поверх поля.
                         .opacity(inFlight.contains(file.id) ? 0 : 1)
@@ -422,7 +436,7 @@ struct Composer: View {
                             .buttonStyle(.plain)
                             .opacity(inFlight.contains(file.id) ? 0 : 1)
                             .animation(.easeOut(duration: 0.15), value: inFlight)
-                            .accessibilityLabel("Убрать \(file.attachment?.name ?? file.pending?.name ?? "файл")")
+                            .accessibilityLabel("Убрать \(file.name)")
                         }
                 }
             }
@@ -435,17 +449,21 @@ struct Composer: View {
     }
 
     private func remove(_ file: DraftFile) {
-        if let attachment = file.attachment { model.detach(attachment, from: key) } else { model.dropPending(file.id, from: key) }
+        if let attachment = file.attachment { model.drafts.detach(attachment, from: key) } else { model.drafts.drop(file.id, from: key) }
     }
 
     private func shows(_ kind: Picker) -> Binding<Bool> {
         Binding { picker == kind } set: { if !$0, picker == kind { picker = nil } }
     }
 
-    private func attach(_ steps: [() async throws -> Attachment]) { model.attach(to: key, steps) }
+    private func attach(_ files: [PendingFile]) { model.drafts.attach(files, to: key) }
+
+    private static func picture(_ image: UIImage) -> PendingFile {
+        PendingFile(preview: image) { try await AttachmentFiles.addImage(image.jpegData(compressionQuality: 0.95) ?? Data(), id: $0) }
+    }
 
     private func paste() {
-        model.attach(UIPasteboard.general.itemProviders.compactMap(PastedFile.pending), to: key)
+        attach(UIPasteboard.general.itemProviders.compactMap(PastedFile.pending))
     }
 
     // MARK: Кнопки
