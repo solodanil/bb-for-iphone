@@ -217,13 +217,17 @@ body {
   font-size: 0.92em;
 }
 
-.bb-prose table {
-  display: block;
+.bb-table {
   overflow-x: auto;
 }
 
+.bb-table > table {
+  width: 100%;
+}
+
 .bb-prose :is(th, td) {
-  padding: 0.35em 0.9em 0.35em 0;
+  padding: 0.6em 1rem 0.6em 0;
+  vertical-align: top;
   border-bottom: 1px solid var(--border);
   text-align: left;
 }

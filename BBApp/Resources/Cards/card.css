@@ -614,13 +614,17 @@ body {
   font-size: 0.92em;
 }
 
-.bb-prose table {
-  display: block;
+.bb-table {
   overflow-x: auto;
 }
 
+.bb-table > table {
+  width: 100%;
+}
+
 .bb-prose :is(th, td) {
-  padding: 0.35em 0.9em 0.35em 0;
+  padding: 0.6em 1rem 0.6em 0;
+  vertical-align: top;
   border-bottom: 1px solid var(--border);
   text-align: left;
 }
@@ -963,7 +967,41 @@ div:has(> button[aria-expanded][aria-controls] > [data-icon="Code"]) {
   border-radius: 14px;
 }
 
-/* Таблица: только горизонтальные линии */
+/* Таблица: только горизонтальные линии. Ширины колонок считает tables.ts. */
+#root table {
+  /* anywhere разрешает сжать колонку до одной буквы, break-word рвёт только то, что не влезло. */
+  overflow-wrap: break-word;
+}
+
+#root :is(.overflow-x-auto > table.text-left, .bb-table > table) {
+  table-layout: fixed;
+}
+
+#root :is(.overflow-x-auto > table.text-left, .bb-table > table) :is(th, td) {
+  min-width: 0;
+}
+
+#root :is(.overflow-x-auto > table.text-left, .bb-table > table) th {
+  white-space: normal;
+}
+
+#root .bb-bleed {
+  margin-inline: -16px;
+  padding-inline: 16px;
+}
+
+#root table[data-measure][data-measure] {
+  table-layout: auto;
+}
+
+#root table[data-measure="natural"] {
+  width: max-content;
+}
+
+#root table[data-measure="word"] {
+  width: min-content;
+}
+
 #root th {
   color: var(--foreground);
   font-size: 0.9375rem;
