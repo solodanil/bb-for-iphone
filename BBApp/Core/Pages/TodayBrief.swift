@@ -339,4 +339,10 @@ nonisolated struct TodaySection: Hashable, Sendable {
     init(_ raw: JSONValue) {
         self.init(status: raw["status"]?.string.flatMap(Status.init) ?? .error, data: raw["data"], loadedAt: raw["fetchedAt"]?.date, message: raw["message"]?.string?.nonEmpty)
     }
+
+    /// До плагина не достучались: прошлые данные остаются, но уже не выдают себя за свежие.
+    static func failed(_ message: String?, after old: TodaySection?) -> TodaySection {
+        if let old, old.status == .needsLogin { return old }
+        return TodaySection(status: .error, data: old?.data, loadedAt: old?.loadedAt, message: message)
+    }
 }

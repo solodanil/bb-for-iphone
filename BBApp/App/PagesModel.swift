@@ -169,9 +169,12 @@ final class PagesModel {
 
     private func loadSection(_ source: TodaySection.Source, _ scope: TodayBrief.Scope, _ day: String, _ isFresh: Bool) async {
         let current = generation
-        let next = (try? await api().today(source, scope, day: day, isFresh: isFresh))
+        let next: TodaySection
+        do { next = try await api().today(source, scope, day: day, isFresh: isFresh) } catch {
+            next = .failed((error as? APIError)?.message, after: sections[scope]?[source])
+        }
         guard current == generation, day == promiseDay, !Task.isCancelled else { return }
-        if let next { sections[scope, default: [:]][source] = next } else if sections[scope]?[source] == nil { sections[scope, default: [:]][source] = TodaySection(status: .error) }
+        sections[scope, default: [:]][source] = next
     }
 
     func mark(_ promise: TodayBrief.Promise, done: Bool) async {

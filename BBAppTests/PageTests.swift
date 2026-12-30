@@ -131,6 +131,15 @@ struct TodayBriefTests {
         #expect(month.cells.count == 32 && month.cells[1] == 1, "1 декабря 2026 — вторник")
     }
 
+    @Test func failedSectionKeepsWhatItHad() {
+        let old = TodaySection(["status": "ok", "data": ["kcal": 1800], "fetchedAt": 1_798_275_600_000])
+        let failed = TodaySection.failed("Нет связи", after: old)
+        #expect(failed.status == .error && failed.data == old.data && failed.loadedAt == noon && failed.message == "Нет связи")
+        #expect(TodaySection.failed("Нет связи", after: nil) == TodaySection(status: .error, message: "Нет связи"))
+        let login = TodaySection(status: .needsLogin)
+        #expect(TodaySection.failed("Нет связи", after: login) == login, "просьба войти важнее")
+    }
+
     @Test func weekAcrossMonthsCountsBothOfThem() throws {
         func workouts(_ days: String...) -> [TodayBrief.Workout] { TodayBrief(["workouts": .array(days.map { ["start": .string($0 + "T12:00"), "minutes": 50] })]).workouts }
         // Воскресенье, 3 января 2027.
