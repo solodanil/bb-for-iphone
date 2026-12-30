@@ -51,4 +51,11 @@ import UIKit
         let text = Array(repeating: "а", count: count).joined(separator: "\n")
         #expect(ComposerFit.maxHeight(text, width: field, font: body) == height)
     }
+
+    /// Курсору нужно место над строкой, но прокрученный текст не должен вылезать из поля.
+    @Test func clipsOnlyScrolledText() {
+        #expect(!CaretRoom.clips(content: 22, height: 22, line: 20))
+        #expect(!CaretRoom.clips(content: 24, height: 22, line: 20))
+        #expect(CaretRoom.clips(content: 210, height: 187, line: 20))
+    }
 }

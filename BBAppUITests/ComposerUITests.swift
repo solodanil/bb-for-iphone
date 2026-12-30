@@ -44,4 +44,27 @@ final class ComposerUITests: GatewayTestCase {
         XCTAssertEqual(field.frame.height, line, accuracy: 1)
         XCTAssertLessThan(field.frame.width, last.width - 20, "пустое поле сжалось")
     }
+
+    /// Палец в набранном тексте двигает курсор, а не открывает список тредов.
+    @MainActor func testDraggingInTextKeepsChat() async throws {
+        launch()
+        signOutIfNeeded()
+        let code = openCodeEntry()
+        code.typeText("abcdefgh")
+        app.buttons["Подключить"].tap()
+        XCTAssertTrue(app.buttons["Треды"].firstMatch.waitForExistence(timeout: 30))
+
+        let field = app.textViews["composer"].exists ? app.textViews["composer"] : app.textFields["composer"]
+        field.tap()
+        field.typeText("Слушай, посмотри поле")
+        let place = field.frame
+        let from = field.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+        let to = field.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+        for hold in [0.05, 0.7] {
+            from.press(forDuration: hold, thenDragTo: to)
+            // Список, открываясь, прячет клавиатуру.
+            XCTAssertFalse(app.keyboards.firstMatch.waitForNonExistence(timeout: 1), "свайп открыл список")
+            XCTAssertEqual(field.frame.minX, place.minX, accuracy: 1)
+        }
+    }
 }
