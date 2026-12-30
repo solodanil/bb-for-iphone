@@ -142,6 +142,19 @@ struct ChatLinkTests {
         #expect(PullSummary(["title": "А", "state": "?"]) == nil)
     }
 
+    @MainActor @Test func cacheForgetsOnlyWhatIsNotUsed() {
+        var cache = RecentCache<Int>(limit: 3)
+        cache["нужное"] = 0
+        var kept: [Int?] = []
+        for index in 1...20 {
+            cache["\(index)"] = index
+            kept.append(cache["нужное"])
+        }
+        #expect(kept.allSatisfy { $0 == 0 }, "к нему обращаются, значит, оно остаётся")
+        let last = cache["20"], first = cache["1"]
+        #expect(last == 20 && first == nil)
+    }
+
     @MainActor @Test func markdownReadsThem() {
         let line = ChatMarkdown.inline(markdown("Это @thread:thr_abc и https://a.ru/b_c"))
         #expect(String(line.characters) == "Это Ревью [PR] и https://a.ru/b_c")
