@@ -15,6 +15,8 @@ struct CardView: View {
     @State private var latest = Latest()
     @State private var plain: String?
     @State private var hasFailed = false
+    /// Ссылка, нажатая в открытой схеме: откроется, когда схема закроется.
+    @State private var link: URL?
 
     /// Страница читает блок сама, когда ей пора рисовать, поэтому он лежит отдельно от вида.
     private final class Latest { var block: CardBlock? }
@@ -41,6 +43,12 @@ struct CardView: View {
                         .background(BBColor.background)
                         .environment(\.colorScheme, scheme)
                 }
+            }
+            .fullScreenCover(item: Binding { page?.diagram } set: { page?.diagram = $0 }) {
+                if let link { page?.open(link) }
+                link = nil
+            } content: { diagram in
+                DiagramView(diagram: diagram) { link = $0 }
             }
     }
 
@@ -75,7 +83,7 @@ struct CardView: View {
 
     private func mount() {
         guard isNear else {
-            if page?.isExpanded != true, page?.problem == nil { page = nil }
+            if page?.isExpanded != true, page?.diagram == nil, page?.problem == nil { page = nil }
             return
         }
         guard page == nil, plain == nil, !hasFailed else { return }

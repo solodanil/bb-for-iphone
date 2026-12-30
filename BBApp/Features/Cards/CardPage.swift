@@ -42,6 +42,8 @@ final class CardPage: NSObject {
     /// Внутри карточки открылось окно, ему нужен весь экран.
     private(set) var isExpanded = false
     private(set) var problem: String?
+    /// Схема, которую открыли на весь экран.
+    var diagram: Diagram?
 
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private let block: () -> CardBlock
@@ -133,6 +135,7 @@ final class CardPage: NSObject {
             var transaction = Transaction()
             transaction.disablesAnimations = true
             withTransaction(transaction) { isExpanded = body["on"] as? Bool ?? false }
+        case "diagram": if !isExpanded { diagram = Diagram(body) }
         case "draft":
             guard let text = body["text"] as? String else { break }
             desk.write(text)
@@ -159,7 +162,7 @@ final class CardPage: NSObject {
         }
     }
 
-    private func open(_ url: URL) {
+    func open(_ url: URL) {
         guard let link = ChatLink(url, thread: thread, environment: nil, server: nil) else { return }
         desk.open(link)
     }

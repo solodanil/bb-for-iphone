@@ -1,7 +1,8 @@
 // Схема Mermaid. Рендереры тяжёлые, поэтому лежат отдельными файлами и грузятся, только когда схема есть.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import type { renderMermaidSVGAsync } from "agentic-mermaid/browser/lazy";
 import type { Mermaid } from "mermaid";
+import { tell } from "./bridge";
 import { dressed, kind, options, prepared } from "./schema";
 
 type Main = { renderMermaidSVGAsync: typeof renderMermaidSVGAsync };
@@ -37,8 +38,16 @@ async function draw(id: string, source: string, isDark: boolean): Promise<string
   return drawSpare(id, code, isDark);
 }
 
+/** Просит приложение показать нарисованную схему на весь экран. */
+function enlarge(svg: SVGSVGElement): void {
+  const box = svg.viewBox.baseVal;
+  const { width, height } = box !== null && box.width > 0 ? box : svg.getBoundingClientRect();
+  tell("diagram", { svg: svg.outerHTML, width, height });
+}
+
 export function Diagram({ code }: { code: string }) {
   const id = "diagram-" + useId().replace(/\W/g, "");
+  const frame = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const [svg, setSvg] = useState<string>();
   const [isDark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
   useEffect(() => {
@@ -55,5 +64,18 @@ export function Diagram({ code }: { code: string }) {
     };
   }, [id, code, isDark]);
   if (svg === undefined) return <pre className="bb-code">{code}</pre>;
-  return <div className="bb-diagram" role="img" aria-label="Схема" dangerouslySetInnerHTML={{ __html: svg }} />;
+  const press = ({ target }: MouseEvent) => {
+    // У ссылок и у узлов с подробностями из genui касание своё.
+    if (target instanceof Element && target.closest("a, [data-genui-node]") === null) button.current?.click();
+  };
+  return (
+    <>
+      <div ref={frame} className="bb-diagram" role="img" aria-label="Схема" onClick={press} dangerouslySetInnerHTML={{ __html: svg }} />
+      {/* По этой подписи genui узнаёт кнопку и открывает свой просмотр, с подробностями узлов. Без него нажатие доходит сюда. */}
+      <button ref={button} type="button" hidden aria-label="Open Mermaid diagram" onClick={() => {
+        const drawn = frame.current?.querySelector("svg");
+        if (drawn) enlarge(drawn);
+      }} />
+    </>
+  );
 }

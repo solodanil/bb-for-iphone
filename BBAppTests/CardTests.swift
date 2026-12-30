@@ -251,3 +251,30 @@ struct CodeInkTests {
         #expect(String(CodeInk.text(code, language: "swift").characters) == code)
     }
 }
+
+@MainActor struct DiagramTests {
+    @Test func readsDrawing() throws {
+        let diagram = try #require(Diagram(["svg": "<svg></svg>", "width": 800, "height": 400.5]))
+        #expect(diagram.size == CGSize(width: 800, height: 400.5))
+        #expect(Diagram(["svg": "<svg></svg>", "width": 0, "height": 10]) == nil)
+        #expect(Diagram(["svg": "", "width": 10, "height": 10]) == nil)
+        #expect(Diagram(["width": 10, "height": 10]) == nil)
+    }
+
+    @Test func pageFollowsTheme() throws {
+        let diagram = try #require(Diagram(["svg": "<svg id=\"d\"></svg>", "width": 100, "height": 50]))
+        #expect(diagram.page(styles: "", isDark: true).contains("<html class=\"dark\">"))
+        #expect(diagram.page(styles: "", isDark: false).contains("<html>"))
+        #expect(diagram.page(styles: "a{}", isDark: false).contains("<style>a{}</style>"))
+        #expect(diagram.page(styles: "", isDark: false).contains("<svg id=\"d\"></svg>"))
+    }
+
+    /// Чем мельче схема на экране, тем сильнее приближает двойное касание.
+    @Test func closeUpDependsOnSize() throws {
+        let screen = CGSize(width: 400, height: 800)
+        let small = try #require(Diagram(["svg": "<svg/>", "width": 200, "height": 200]))
+        let large = try #require(Diagram(["svg": "<svg/>", "width": 4000, "height": 1000]))
+        #expect(small.closeUp(in: screen) == 2)
+        #expect(large.closeUp(in: screen) == 12.5)
+    }
+}
