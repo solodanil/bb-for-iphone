@@ -49,6 +49,9 @@ nonisolated struct ThreadSummary: Hashable, Identifiable, Sendable {
         } else { false }
     }
 
+    /// Когда в треде последний раз что-то поменялось. `updatedAt` говорит только о том, на что стоит посмотреть.
+    var changedAt: Date { raw["updatedAt"]?.date ?? updatedAt }
+
     /// `nil` — сервер прислал значение, которого мы не знаем.
     var parentNotifications: ParentNotifications? { raw["parentNotifications"]?.string.flatMap(ParentNotifications.init) }
 
