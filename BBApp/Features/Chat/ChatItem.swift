@@ -51,12 +51,13 @@ nonisolated struct ChatFeed: Hashable, Sendable {
 
     private(set) var items: [ChatItem] = []
     private(set) var live: Live?
+    /// После остановки агент больше ничего не написал.
+    private(set) var isStopped = false
 
     init(rows: [TimelineRow], isWorking: Bool, isThinking: Bool = false, project: String = AppModel.personalProject, unfolded: Set<String> = []) {
         var turn: [TimelineRow] = []
         var question: TimelineRow?
         // bb перематывает историю к концу прошлого ответа, а у остановленного ответа такой точки нет.
-        var isStopped = false
         var followsStop = false
         func close(isActive: Bool) {
             if let question { items.append(Self.userItem(question, project: project, isEditable: !followsStop)) }

@@ -159,27 +159,56 @@ struct FormRow: View {
 
 /// Вариант ответа с отметкой: кружок для одного, галочка для нескольких.
 struct ChoiceRow: View {
+    @Environment(AppModel.self) private var model
     let option: PendingInteraction.Option
     let isSelected: Bool
     let isMultiple: Bool
+    var isMarkdown = false
     let toggle: () -> Void
 
     var body: some View {
-        Button(action: toggle) {
-            HStack(alignment: .top, spacing: 12) {
-                mark
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(option.label).font(.bb(.body, .medium)).foregroundStyle(BBColor.text)
-                    if let detail = option.detail { Text(detail).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
+        if option.picture == nil, !hasLinks {
+            Button(action: toggle) {
+                row {
+                    title
+                    detail
                 }
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(isSelected ? .isSelected : [])
+        } else {
+            // Внутри кнопки ссылки и картинки не нажимаются, поэтому строку выбирает жест: своё нажатие они забирают раньше него.
+            row {
+                Button(action: toggle) { title.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                detail
+                if let picture = option.picture { PictureView(picture: picture, maxHeight: 260).id(picture.id).padding(.top, 8) }
+            }
+            .onTapGesture(perform: toggle)
+        }
+    }
+
+    private func row(@ViewBuilder _ words: () -> some View) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            mark
+            VStack(alignment: .leading, spacing: 2, content: words)
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 12)
-            .contentShape(.rect)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .padding(.vertical, 12)
+        .contentShape(.rect)
+    }
+
+    private var title: some View { Text(option.label).font(.bb(.body, .medium)).foregroundStyle(BBColor.text) }
+
+    @ViewBuilder private var detail: some View {
+        if let detail = option.detail { QuestionText(text: detail, isMarkdown: isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
+    }
+
+    private var hasLinks: Bool {
+        guard isMarkdown, let detail = option.detail else { return false }
+        return QuestionText.marked(detail, names: model.chatNames).runs.contains { $0.link != nil }
     }
 
     private var mark: some View {

@@ -59,12 +59,16 @@ const layout = { version: 2, folders: [["studio", "Студия", "violet"], ["a
   children: { root: ["project:proj_personal", "folder:studio", "folder:apps", "folder:clients", "folder:learning", "folder:life", "folder:tools"], "folder:studio": ["project:proj_ios"], "folder:apps": ["project:proj_app"], "folder:clients": ["project:proj_work"], "folder:learning": ["project:proj_study"], "folder:life": ["project:proj_trip", "project:proj_vlog"] },
   collapsed: [], threadOrder: {}, hidden: [], prefs: { sort: "attention", staleDays: 7, showProviderIcons: true } };
 // Одноцветный квадрат вместо настоящих логотипов.
-function square(r, g, b) {
+const square = (r, g, b) => "data:image/png;base64," + png(64, 64, r, g, b).toString("base64");
+function png(width, height, r, g, b) {
   const chunk = (type, data) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4); const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data]))); return Buffer.concat([head, data, tail]); };
-  const size = 64; const header = Buffer.alloc(13); header.writeUInt32BE(size); header.writeUInt32BE(size, 4); header.set([8, 2, 0, 0, 0], 8);
-  const line = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(size).fill(Buffer.from([r, g, b])))]);
-  return "data:image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array(size).fill(line)))), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8);
+  const line = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(width).fill(Buffer.from([r, g, b])))]);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array(height).fill(line)))), chunk("IEND", Buffer.alloc(0))]);
 }
+// Картинки вопросов «Решений»: экран телефона, широкий снимок и та, что загружается только со второго раза.
+const pictures = new Map([["img_list", [390, 844, 217, 119, 87]], ["img_cards", [390, 844, 5, 163, 209]], ["img_wide", [1280, 720, 70, 70, 230]], ["img_train", [1200, 800, 230, 180, 60]], ["img_flaky", [800, 600, 40, 160, 90]]]);
+let isFlaky = true;
 const svg = (body) => "data:image/svg+xml;base64," + Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${body}</svg>`).toString("base64");
 const icons = { "project:proj_personal": "glyph:message", "project:proj_trip": "glyph:plane", "project:proj_vlog": "glyph:mountain", "project:proj_app": square(40, 42, 48), "project:proj_ios": "glyph:smartphone",
   "folder:studio": square(70, 70, 230), "folder:apps": svg('<rect width="24" height="24" rx="6" fill="#05A3D1"/><path d="M7 12h10M12 7v10" stroke="#fff" stroke-width="2"/>'), "folder:clients": square(20, 20, 22), "folder:learning": "glyph:graduation", "folder:life": "glyph:home", "folder:tools": "glyph:wrench" };
@@ -88,8 +92,9 @@ const option = (value, label, description) => ({ value, label, description });
 const interactions = new Map(Object.entries({
   thr_ask: { payload: { kind: "user_question", questions: [{ id: "q", prompt: "Мержить #418 и #421 сейчас или после релиза?", multiSelect: false, allowFreeText: true, required: true,
     options: [option("after", "После релиза", "Советую: сборка уже на проверке, и #421 меняет вход"), option("now", "Сейчас", "Правки попадут в релиз, проверку придётся начать заново"), option("one", "Только #418", "Он не трогает вход")] }] } },
-  thr_trip: { origin: { kind: "plugin", pluginId: "ask-owner", rendererId: "decision" }, payload: { kind: "plugin", title: "Решение", data: { id: "dec_trip", ask: { context: "Билеты на поезд дешевле, если взять их сегодня.", questions: [
-    { question: "Едем поездом или летим?", recommended: 1, why: "дешевле и без пересадок", options: [{ label: "Поездом", detail: "Девять часов" }, { label: "Самолётом", detail: "Три часа с дорогой" }] },
+  thr_trip: { origin: { kind: "plugin", pluginId: "ask-owner", rendererId: "decision" }, payload: { kind: "plugin", title: "Решение", data: { id: "dec_trip", ask: { context: "Билеты на поезд дешевле, если взять их сегодня. Цены: [расписание](https://example.com/trains).", questions: [
+    { question: "Едем поездом или летим? Оба маршрута есть в [макете](https://example.com/map)", images: [{ id: "img_list", caption: "Маршрут списком" }, { id: "img_cards" }, { id: "img_wide", caption: "Весь путь на карте" }], recommended: 1, why: "дешевле, вот [сравнение](https://example.com/prices)",
+      options: [{ label: "Поездом", detail: "Девять часов", image: { id: "img_train" } }, { label: "Самолётом", detail: "Три часа с дорогой, [рейсы](https://example.com/flights)", image: { id: "img_flaky" } }] },
     { question: "Сколько ночей в Вене?", recommended: 2, options: [{ label: "Одна" }, { label: "Две" }] }] } } } },
   thr_perm: { payload: { kind: "approval", reason: null, availableDecisions: ["allow_once", "allow_for_session", "deny"], subject: { kind: "command", itemId: "c", command: "rm -rf build/DerivedData &&\nxcodebuild -scheme DemoApp build", cwd: "~/Projects/DemoApp", actions: [], sessionGrant: null } } },
   thr_plan: { payload: { kind: "approval", reason: null, availableDecisions: ["allow_once", "deny"], subject: { kind: "plan", itemId: "p", planFilePath: null, plan: "# План: лента чата\n\n1. **Модели строк.** Разобрать ответ timeline и собрать сводки\n2. **Лента.** Текст, код, картинки, раскрытие сводок\n3. **Обновления.** Слушать события и дописывать ответ\n4. **Проверка.** Длинный тред на 500 сообщений" } } },
@@ -180,7 +185,7 @@ const section = ({ source, scope }) => ({ status: "ok", fetchedAt: now, message:
 const decision = (id, threadId, threadTitle, minutes, questions, extra = {}) => ({ id, threadId, threadTitle, projectId: null, projectName: "", createdAt: now - minutes * 60e3, status: "open", ask: { questions }, answer: null, answeredAt: null, via: null, delivery: "tool", ...extra });
 const decisions = [
   decision("dec_merge", "thr_ask", "Ревью открытых PR", 20, [{ question: "Мержить #418 и #421 сейчас или после релиза?", recommended: 1, why: "сборка уже на проверке, и #421 меняет вход", options: [{ label: "После релиза" }, { label: "Сейчас", detail: "Правки попадут в релиз, проверку придётся начать заново" }, { label: "Только #418", detail: "Он не трогает вход" }] }]),
-  decision("dec_kazan", "thr_trip", "План поездки", 1440, [{ question: "На чём едем в Казань?", recommended: 1, options: [{ label: "Поезд" }, { label: "Самолёт" }, { label: "Машина" }] }]),
+  decision("dec_kazan", "thr_trip", "План поездки", 1440, [{ question: "На чём едем в Казань? Варианты в [таблице](https://example.com/kazan)", images: [{ id: "img_wide", caption: "Маршрут на карте" }], recommended: 1, options: [{ label: "Поезд", image: { id: "img_flaky" } }, { label: "Самолёт" }, { label: "Машина" }] }]),
   decision("dec_name", "thr_live", "Приложение bb для iPhone", 3000, [{ question: "Как назвать раздел с архивом?", recommended: null, options: [{ label: "Архив" }, { label: "Старое" }] }], { status: "answered", answer: { answers: [{ choice: 1, comment: "" }] } }),
   decision("dec_night", "thr_reels", "Идеи для рилсов из секунд года", 4000, [{ question: "Запускать проверку ночью?", recommended: 1, options: [{ label: "Да" }, { label: "Нет" }] }], { status: "cancelled" }),
 ];
@@ -454,6 +459,12 @@ const server = createServer(async (req, res) => {
     Object.assign(threads.find((t) => t.id === threadId), { hasPendingInteraction: false, ...working, latestAttentionAt: Date.now() });
     changed();
   };
+  if (url.pathname === "/api/v1/plugins/ask-owner/http/image") {
+    const id = url.searchParams.get("id"), picture = pictures.get(id);
+    if (!picture) return json(res, 404, { ok: false, error: "image not found" });
+    if (id === "img_flaky" && isFlaky) { isFlaky = false; return json(res, 500, { ok: false, error: "try again" }); }
+    res.writeHead(200, { "content-type": "image/png" }); return res.end(png(...picture));
+  }
   if (url.pathname === "/api/v1/plugins/ask-owner/http/answer") {
     if (req.headers.origin !== `http://${req.headers.host}`) return json(res, 403, { ok: false, error: "owner only" });
     const decision = decisions.find((d) => d.id === input.id && d.status === "open");

@@ -18,6 +18,11 @@ final class AppModel {
     private(set) var queue: QueueStore?
     /// Умеет ли агент открытого треда переписывать историю. В списке тредов этого нет.
     private(set) var canEditMessages = false
+    /// Оборвавшийся ход открытого треда.
+    private(set) var failedTurn: FailedTurn?
+    /// Тред, который сейчас просим продолжить.
+    private(set) var continuing: String?
+    @ObservationIgnored private var detailsAsked = 0
     /// Вопросы ждущих тредов и ответы на них с дома.
     private(set) var homeQuestions: HomeQuestions!
     private(set) var errands = ErrandBook()
@@ -366,6 +371,7 @@ final class AppModel {
         timeline?.close()
         queue = nil
         canEditMessages = false
+        failedTurn = nil
         guard let api, let realtime else { return }
         openedOutsideList = thread
         let cache = cache
@@ -399,7 +405,7 @@ final class AppModel {
         ))
         Task { await store.open() }
         queue?.refresh()
-        refreshEditing()
+        refreshDetails()
         markRead(thread)
     }
 
@@ -458,6 +464,7 @@ final class AppModel {
         openedOutsideList = nil
         queue = nil
         canEditMessages = false
+        failedTurn = nil
     }
 
     // MARK: Отправка
@@ -618,6 +625,13 @@ final class AppModel {
         return try await freshCopy(of: file)
     }
 
+    /// Картинка из вопроса, готовая для системного просмотра.
+    func localCopy(of picture: PendingInteraction.Picture) async throws -> URL {
+        let file = try await localCopy(of: RemoteFile(place: .question, path: picture.id))
+        guard let url = await RemoteFiles.picture(file, title: picture.title) else { throw PictureGallery.Broken() }
+        return url
+    }
+
     /// Файл по ссылке из чата мог измениться, поэтому берём его заново, а сохранённый только без сети.
     func freshCopy(of file: RemoteFile) async throws -> URL {
         do { return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file) } catch let error as APIError where error.isTransient {
@@ -679,11 +693,15 @@ final class AppModel {
 
     // MARK: Правка
 
-    private func refreshEditing() {
+    private func refreshDetails() {
         guard let api, let id = timeline?.threadId else { return }
+        detailsAsked += 1
+        let number = detailsAsked
         Task { [weak self] in
-            guard let thread = try? await api.thread(id), let self, timeline?.threadId == id else { return }
+            // Ответ на прошлый запрос вернул бы кнопку, которую уже нажали.
+            guard let thread = try? await api.thread(id), let self, timeline?.threadId == id, number == detailsAsked else { return }
             canEditMessages = thread.raw["canEditMessages"]?.bool == true
+            failedTurn = FailedTurn(thread.raw["failedTurn"])
         }
     }
 
@@ -733,6 +751,35 @@ final class AppModel {
         actionError = "Сообщение уже ушло или изменилось. Правка осталась в поле"
         refreshQueue(edit.threadId)
         return .gone
+    }
+
+    // MARK: Продолжение
+
+    static let continueText = "Продолжай"
+
+    func retry(_ turn: FailedTurn) {
+        guard let api, let id = timeline?.threadId, continuing == nil else { return }
+        continuing = id
+        Task {
+            do {
+                try await api.retry(turn, thread: id)
+                if timeline?.threadId == id { failedTurn = nil }
+            } catch APIError.http(_, "no_failed_turn"), APIError.http(_, "retry_already_queued") {
+                // Уже продолжили с другого устройства.
+            } catch {
+                actionError = (error as? APIError)?.message
+            }
+            continuing = nil
+            refreshDetails()
+            refreshQueue(id)
+            refreshList()
+        }
+    }
+
+    /// После ручной остановки повторять серверу нечего: просим агента сообщением. Черновик и его вложения остаются в поле.
+    func sendContinue() {
+        guard let timeline else { return }
+        outbox.send(Self.continueText, pick: models.pick(forThread: timeline.threadId), to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
     }
 
     // MARK: Действия с тредом
@@ -846,7 +893,7 @@ final class AppModel {
     func unarchive(_ thread: ThreadSummary) async throws {
         try await requireAPI().perform(.unarchive, thread: thread.id)
         pendingArchive.forget([thread.id])
-        refreshEditing()
+        refreshDetails()
         refreshList()
     }
 
@@ -931,6 +978,7 @@ final class AppModel {
             let next = (changed ?? loaded).filter { !pendingArchive.hides($0.id) }.map { pendingEdits.shown($0) }
             let shown = openThread
             if changed != nil { threads = next }
+            if failedTurn != nil || next.contains(where: { $0.id == timeline?.threadId && $0.activity == .failed }) { refreshDetails() }
             listError = nil
             hasLoadedList = true
             listUpdatedAt = .now
@@ -1018,7 +1066,7 @@ final class AppModel {
         outbox.wake()
         dictation.wake()
         interactions?.refresh()
-        refreshEditing()
+        refreshDetails()
         if timeline?.window == nil || timeline?.error != nil { timeline?.reload() }
     }
 

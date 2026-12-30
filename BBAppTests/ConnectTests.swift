@@ -214,6 +214,19 @@ struct SessionTests {
         #expect(asked?.contains("limitPerGroup=50") == true)
     }
 
+    @Test func failedDelegationTellsReason() async throws {
+        StubProtocol.handler = { _ in
+            (500, "application/json", #"{"ok":false,"error":{"code":"handler_error","message":"HTTP 409: This project checkout has no usable git branch."}}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        let task = try #require(TaskItem(["id": "t", "projectId": "p", "key": "CHI-25", "number": 25, "title": "Сервер", "status": "todo", "priority": "urgent"]))
+        let preset = try #require(TaskPreset(["id": "f", "name": "Флоу"]))
+        let refusal = await #expect(throws: PluginRefusal.self) { try await api.delegate(task, to: preset) }
+        #expect(refusal?.message == "В папке проекта нет git-репозитория с коммитами, поэтому агенту не создать рабочую копию")
+        #expect(PluginRefusal(delegation: "HTTP 404: Preset not found").message == "Агент не запустился: Preset not found")
+    }
+
     @Test func savesEditsInServerFormat() async throws {
         nonisolated(unsafe) var asked: [(method: String, path: String, body: JSONValue)] = []
         StubProtocol.handler = { request in
@@ -237,6 +250,29 @@ struct SessionTests {
         #expect(asked.map(\.method) == ["POST", "PATCH", "POST"])
         #expect(asked.map(\.path) == ["/api/v1/threads/t/edit-message", "/api/v1/threads/t/queued-messages/q", "/api/v1/threads/t/queued-messages/q/send"])
         #expect(asked.map(\.body) == [["operationId": "op", "expectedRequestSequence": 7, "input": new], ["expectedUpdatedAt": 5, "input": new], ["mode": "auto"]])
+    }
+
+    @Test func continuesExactlyTheFailedTurn() async throws {
+        nonisolated(unsafe) var asked: (path: String, body: JSONValue)?
+        StubProtocol.handler = { request in
+            var body = Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                var buffer = [UInt8](repeating: 0, count: 4096)
+                while case let count = stream.read(&buffer, maxLength: buffer.count), count > 0 { body.append(contentsOf: buffer[..<count]) }
+            }
+            asked = (request.url!.path, (try? JSONValue(data: body)) ?? .null)
+            return (200, "application/json", #"{"ok":true,"delivery":"sent","turnRequestId":"creq_1","attempt":2}"#)
+        }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))),
+                        urlSession: StubProtocol.session())
+        let turn = try #require(FailedTurn(["turnRequestId": "creq_1", "inputAccepted": true, "retryQueued": false]))
+        #expect(turn.action == "Продолжить" && !turn.isQueued)
+        try await api.retry(turn, thread: "t")
+        #expect(asked?.path == "/api/v1/threads/t/retry")
+        #expect(asked?.body == ["turnRequestId": "creq_1"])
+        #expect(FailedTurn(["turnRequestId": "creq_1", "inputAccepted": false, "retryQueued": true])?.action == "Отправить ещё раз")
+        #expect(FailedTurn(.null) == nil && FailedTurn(nil) == nil)
     }
 
     @Test func changesThreadInServerFormat() async throws {

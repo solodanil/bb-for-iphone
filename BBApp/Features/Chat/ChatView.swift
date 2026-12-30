@@ -177,6 +177,9 @@ struct ChatView: View {
                     if let interactions = model.interactions, let question {
                         InteractionCard(store: interactions, interaction: question) { isFocused = true }
                     }
+                    if let next = continuation(feed, outgoing) {
+                        ContinueButton(title: next.title, isBusy: model.continuing == store.threadId) { resume(next, proxy) }
+                    }
                     ForEach(outgoing) { OutgoingView(message: $0, isWaiting: model.outbox.sleeping.contains(store.threadId)) }
                 }
                 .frame(maxWidth: .infinity, minHeight: raisesQuestion ? viewport : 0, alignment: .topLeading)
@@ -606,6 +609,35 @@ struct ChatView: View {
         }
     }
 
+    // MARK: Продолжение
+
+    private enum Continuation {
+        case failed(FailedTurn), stopped
+
+        var title: String { if case .failed(let turn) = self { turn.action } else { "Продолжить" } }
+    }
+
+    private func continuation(_ feed: ChatFeed, _ outgoing: [OutgoingMessage]) -> Continuation? {
+        guard let thread = model.openThread, thread.raw["archivedAt"] == nil, question == nil, editing == nil, outgoing.isEmpty else { return nil }
+        return switch thread.activity {
+        case .failed: model.failedTurn.flatMap { $0.isQueued ? nil : .failed($0) }
+        case .idle: feed.isStopped ? .stopped : nil
+        case .working, .waiting: nil
+        }
+    }
+
+    private func resume(_ next: Continuation, _ proxy: ScrollViewProxy) {
+        model.suggestions?.expire()
+        // Повтор идёт на прежней модели. Если после лимита выбрали другую, её передаст только сообщение.
+        if case .failed(let turn) = next, !turn.isAccepted || model.models.pick(forThread: store.threadId) == nil {
+            model.retry(turn)
+            return goDownSmoothly(proxy)
+        }
+        raise(AppModel.continueText)
+        model.sendContinue()
+        scrollToQuestion(proxy)
+    }
+
     private var showsDown: Bool { !touchesBottom && hold.mode != .bottom }
 
     private func send(_ proxy: ScrollViewProxy) {
@@ -613,14 +645,18 @@ struct ChatView: View {
         if let editing { return save(editing, message, proxy) }
         guard !message.isEmpty || model.drafts.hasFiles(in: store.threadId), !model.drafts.isPreparing(store.threadId) else { return }
         if let question, let interactions = model.interactions { return answer(message, to: question, interactions) }
-        raisesQuestion = !isWorking
         desk.submitted()
         model.suggestions?.expire()
-        isRaising = raisesQuestion && !reduceMotion
+        raise(message)
         text = ""
-        sentText = message
         model.send(message)
         scrollToQuestion(proxy)
+    }
+
+    private func raise(_ message: String) {
+        raisesQuestion = !isWorking
+        isRaising = raisesQuestion && !reduceMotion
+        sentText = message
     }
 
     /// На вопрос отвечаем самим текстом. Разрешение или план отклоняем, а текст уходит следом как поправка.
@@ -685,6 +721,26 @@ private struct LiveRow: View {
         .accessibilityElement(children: .combine)
         .opacity(isShown ? 1 : 0)
         .onAppear { withAnimation(.smooth(duration: 0.3)) { isShown = true } }
+    }
+}
+
+/// Агент остановился сам или его остановили: одно нажатие вместо «продолжай» в поле ввода.
+private struct ContinueButton: View {
+    let title: String
+    let isBusy: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.bb(.body, .semibold)).foregroundStyle(BBColor.background)
+                .padding(.horizontal, 22)
+                .frame(minHeight: 48)
+                .background(BBColor.text, in: .capsule)
+                .contentShape(.capsule)
+                .opacity(isBusy ? 0.6 : 1)
+        }
+        .buttonStyle(.plain)
+        .disabled(isBusy)
     }
 }
 

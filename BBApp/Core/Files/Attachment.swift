@@ -142,6 +142,8 @@ nonisolated struct RemoteFile: Hashable, Identifiable, Sendable {
         case storage(String)
         /// Путь внутри рабочей папки, по id окружения.
         case workspace(String)
+        /// Картинка из вопроса плагина «Решения», `path` — её id.
+        case question
         case web(URL)
     }
 

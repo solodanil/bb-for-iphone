@@ -229,6 +229,15 @@ struct DecisionTests {
         #expect(list([]).unfolded(opened) == nil)
     }
 
+    @Test func picturesAndPlainTitle() throws {
+        let item = try decision(["ask": ["context": "По [макету](https://figma.com/a)", "questions": [
+            ["question": "Берём [этот](https://figma.com/b)?", "images": [["id": "img_1"]], "options": [["label": "Да", "image": ["id": "img_2"]], ["label": "Нет"]]],
+        ]]])
+        #expect(item.questions[0].title == "Берём этот?")
+        #expect(item.questions[0].allPictures == [.init(id: "img_1", title: "Картинка"), .init(id: "img_2", title: "Да")])
+        #expect(try decision().questions[0].allPictures.isEmpty, "старые вопросы приходят без картинок")
+    }
+
     @Test func choiceAndCommentGoTogether() throws {
         var form = DecisionForm(try decision())
         #expect(form.canSend, "совет агента уже выбран")
