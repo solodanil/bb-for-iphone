@@ -147,11 +147,12 @@ nonisolated struct WorkoutMonth: Hashable, Sendable {
     init?(week: [String], _ workouts: [TodayBrief.Workout], _ calendar: Calendar = .current) {
         guard let last = week.last, let date = Ru.day(last, calendar), let first = Ru.day("\(last.prefix(7))-01", calendar),
               let length = calendar.range(of: .day, in: .month, for: date)?.count else { return nil }
-        let days = Set(workouts.map(\.day).filter { $0.hasPrefix(last.prefix(7)) })
-        guard !days.isEmpty else { return nil }
+        // Неделя могла начаться в прошлом месяце: его дни в клетки не попадают, но за неделю считаются.
+        let all = Set(workouts.map(\.day)), days = all.filter { $0.hasPrefix(last.prefix(7)) }
+        weekCount = all.intersection(week).count
+        guard !days.isEmpty || weekCount > 0 else { return nil }
         title = "Тренировки, \(Ru.month(date, calendar))"
         count = days.count
-        weekCount = days.intersection(week).count
         trained = Set(days.compactMap { Int($0.suffix(2)) })
         let empty = [Int?](repeating: nil, count: (calendar.component(.weekday, from: first) + 5) % 7)
         cells = empty + (1...length).map(Optional.some)

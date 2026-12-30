@@ -131,6 +131,18 @@ struct TodayBriefTests {
         #expect(month.cells.count == 32 && month.cells[1] == 1, "1 декабря 2026 — вторник")
     }
 
+    @Test func weekAcrossMonthsCountsBothOfThem() throws {
+        func workouts(_ days: String...) -> [TodayBrief.Workout] { TodayBrief(["workouts": .array(days.map { ["start": .string($0 + "T12:00"), "minutes": 50] })]).workouts }
+        // Воскресенье, 3 января 2027.
+        let week = TodayBrief.week(of: noon.addingTimeInterval(8 * 86400), calendar)
+        #expect(week.first == "2026-12-28" && week.last == "2027-01-03")
+        let month = try #require(WorkoutMonth(week: week, workouts("2026-12-20", "2026-12-29", "2026-12-30", "2027-01-02"), calendar))
+        #expect(month.title == "Тренировки, январь" && month.count == 1 && month.weekCount == 3 && month.trained == [2])
+        let empty = try #require(WorkoutMonth(week: week, workouts("2026-12-29"), calendar))
+        #expect(empty.count == 0 && empty.weekCount == 1, "в новом месяце тренировок ещё не было")
+        #expect(WorkoutMonth(week: week, workouts("2026-12-20"), calendar) == nil)
+    }
+
     @Test func weekIsLastFullOne() {
         #expect(TodayBrief.week(of: noon, calendar).first == "2026-12-14")
         #expect(TodayBrief.week(of: noon.addingTimeInterval(86400), calendar) == ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24", "2026-12-25", "2026-12-26", "2026-12-27"])
