@@ -276,7 +276,8 @@ struct PushAvatarTests {
 
     @Test func drawsEveryKind() throws {
         let logo = try #require(picture { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }.pngData())
-        for art in [PushAvatar.Art.logo(logo), .glyph("plane", color: nil), .glyph("нет такой", color: "blue")] {
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M2 2h20v20z"/></svg>"#.utf8)
+        for art in [PushAvatar.Art.logo(logo), .logo(svg), .glyph("plane", color: nil), .glyph("нет такой", color: "blue")] {
             #expect(UIImage(data: try #require(PushAvatar.draw(art)))?.size.width == 120)
         }
         #expect(PushAvatar.draw(.logo(Data([1]))) == nil)

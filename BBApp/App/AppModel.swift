@@ -11,6 +11,8 @@ final class AppModel {
     private(set) var projects: [Project] = []
     private(set) var folders: ProjectFolders?
     private(set) var logos: [String: UIImage] = [:]
+    /// Логотипы агентов, которых нет в самом приложении.
+    private(set) var agentLogos: [String: (image: UIImage, logo: AgentLogo)] = [:]
     private(set) var listUpdatedAt: Date?
     /// Сообщения, которые ждут своей очереди в открытом треде.
     private(set) var queue: QueueStore?
@@ -53,6 +55,9 @@ final class AppModel {
     @ObservationIgnored private var device: DeviceCredential?
     @ObservationIgnored private var listRefresh: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
+    /// Чьи логотипы уже спросили с этого запуска: у агента его может и не быть.
+    @ObservationIgnored private var askedLogos: Set<String> = []
+    @ObservationIgnored private var logosLoad: Task<Void, Never>?
     @ObservationIgnored private var pendingArchive = PendingArchive()
     @ObservationIgnored private var isActive = false
     /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
@@ -268,6 +273,10 @@ final class AppModel {
         projects = []
         folders = nil
         logos = [:]
+        agentLogos = [:]
+        askedLogos = []
+        logosLoad?.cancel()
+        logosLoad = nil
         drafts = [:]
         homeQuestions.clear()
         errands = ErrandBook()
@@ -863,6 +872,7 @@ final class AppModel {
             }
             isListOutdated = false
             await push.clear(Set(next.filter { !$0.isUnread }.map(\.id)), deliveredBefore: asked)
+            loadAgentLogos(api)
             await cache.save(threads: next)
             // Список, который запросили до создания проекта, о нём не знает.
             if let projects = await nextProjects, added == addedProjects, projects != self.projects {
@@ -883,14 +893,39 @@ final class AppModel {
         folders = next
     }
 
-    private static func logo(_ icon: String) -> UIImage? { ProjectFolders.picture(icon).flatMap(UIImage.init(data:)) }
+    private static func logo(_ icon: String) -> UIImage? { ProjectFolders.picture(icon).flatMap(IconPicture.image) }
+
+    /// Сохранённые с прошлого раза логотипы тоже перечитываем: их могли сменить.
+    private func loadAgentLogos(_ api: BBAPI) {
+        let new = Set(threads.compactMap(\.providerId)).subtracting(askedLogos).filter { UIImage(named: "provider-" + $0) == nil }
+        guard !new.isEmpty, logosLoad == nil else { return }
+        askedLogos.formUnion(new)
+        logosLoad = Task { [weak self] in
+            let loaded = try? await api.agentLogos(new)
+            guard !Task.isCancelled, let self else { return }
+            logosLoad = nil
+            guard let loaded else {
+                askedLogos.subtract(new)
+                return
+            }
+            show(loaded)
+            await cache.save(agentLogos: agentLogos.values.map { $0.logo })
+        }
+    }
+
+    private func show(_ next: [AgentLogo]) {
+        for logo in next where agentLogos[logo.id]?.logo != logo {
+            if let image = IconPicture.image(logo.data) { agentLogos[logo.id] = (image, logo) }
+        }
+    }
 
     private func loadCachedList() async {
         let projects = await cache.projects(), folders = await cache.folders(), cached = await cache.threads()
-        let saved = await cache.drafts()
+        let saved = await cache.drafts(), savedLogos = await cache.agentLogos()
         drafts.merge(saved) { current, _ in current }
         if self.projects.isEmpty, let projects { self.projects = projects }
         if self.folders == nil, let folders { show(folders) }
+        show(savedLogos.filter { agentLogos[$0.id] == nil })
         takeUnsentReplies()
         guard !hasLoadedList, let cached else { return }
         threads = cached

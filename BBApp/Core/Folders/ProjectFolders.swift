@@ -65,7 +65,7 @@ nonisolated struct ProjectFolders: Hashable, Sendable {
         }
     }
 
-    /// Картинка из `data:image/…`.
+    /// Картинка из `data:image/…`, растровая или SVG: рисует её `IconPicture`.
     static func picture(_ icon: String) -> Data? {
         guard icon.hasPrefix("data:image/"), let comma = icon.firstIndex(of: ",") else { return nil }
         return Data(base64Encoded: String(icon[icon.index(after: comma)...]))

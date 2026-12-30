@@ -10,5 +10,6 @@ The [MIT license](LICENSE) covers the code written for this project. The parts b
 | [morphing-attachment-picker](https://github.com/Alhwyn/morphing-attachment-picker): the glass that turns from a button into a menu and a photo grid, its sizes and springs | `BBApp/Features/Chat/AttachmentStage.swift` | [MIT](Licenses/morphing-attachment-picker.txt) |
 | [swift-perception](https://github.com/pointfreeco/swift-perception) | Swift package | [MIT](Licenses/swift-perception.txt) |
 | [swift-issue-reporting](https://github.com/pointfreeco/swift-issue-reporting) | Swift package, pulled in by swift-perception | [MIT](Licenses/swift-issue-reporting.txt) |
+| [SwiftDraw](https://github.com/swhitty/SwiftDraw): draws SVG icons | Swift package | [zlib](Licenses/swiftdraw.txt) |
 
 The Claude, OpenAI and Grok logos (`provider-*`) are trademarks of their owners. They only show which agent runs a thread and are not covered by the MIT license.

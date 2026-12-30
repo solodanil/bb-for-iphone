@@ -84,6 +84,17 @@ final class BBAPI {
         ProjectDetection(try await rpc("project-folders", "detect", ["text": .string(text)]))
     }
 
+    /// Логотипы этих агентов. Чей не загрузился, останется с обычным значком.
+    func agentLogos(_ ids: Set<String>) async throws -> [AgentLogo] {
+        var logos: [AgentLogo] = []
+        for agent in try await get("system/providers").array ?? [] {
+            guard let id = agent["id"]?.string, ids.contains(id), agent["logoUrl"]?.string != nil,
+                  let picture = try? await data("system/providers/\(id)/logo"), let logo = AgentLogo(agent: agent, data: picture) else { continue }
+            logos.append(logo)
+        }
+        return logos
+    }
+
     func search(_ query: String) async throws -> SearchResults {
         // Больше 50 на группу сервер не отдаёт.
         SearchResults(try await get("threads/search", ["query": query, "limitPerGroup": "50"]))

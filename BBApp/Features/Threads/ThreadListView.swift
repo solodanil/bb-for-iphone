@@ -287,7 +287,9 @@ struct ArtView: View {
             case .logo(let key):
                 if let image = model.logos[key] {
                     Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
-                        .clipShape(.rect(cornerRadius: size / 4, style: .continuous))
+                        // Цвет нужен только знаку без своих цветов, углы скругляем только картинке.
+                        .foregroundStyle(BBColor.text)
+                        .clipShape(.rect(cornerRadius: image.isTemplate ? 0 : size / 4, style: .continuous))
                 } else {
                     Image("glyph-folder").resizable().foregroundStyle(BBColor.secondary)
                 }
@@ -295,6 +297,9 @@ struct ArtView: View {
                 if UIImage(named: "provider-" + id) != nil {
                     Image("provider-" + id).resizable().scaledToFit().padding(2)
                         .foregroundStyle(id == "claude-code" ? BBColor.claude : BBColor.text)
+                } else if let (image, logo) = model.agentLogos[id] {
+                    Image(uiImage: image).resizable().interpolation(.high).scaledToFit().padding(2)
+                        .foregroundStyle(logo.tint)
                 } else {
                     Image("glyph-message").resizable().foregroundStyle(BBColor.secondary)
                 }
@@ -304,6 +309,13 @@ struct ArtView: View {
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
+    }
+}
+
+private extension AgentLogo {
+    var tint: Color {
+        guard let any = light ?? dark else { return BBColor.text }
+        return .solo(light: light ?? any, dark: dark ?? any)
     }
 }
 

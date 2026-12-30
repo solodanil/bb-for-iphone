@@ -2,6 +2,15 @@
   "originHash" : "e93d206094d9cf88d471f3d8f888abf53bc5ff001805cac0a52f26430c61d36d",
   "pins" : [
     {
+      "identity" : "swiftdraw",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/swhitty/SwiftDraw",
+      "state" : {
+        "revision" : "9bbffd243ebefb45c943468150375564e4e203a5",
+        "version" : "0.31.0"
+      }
+    },
+    {
       "identity" : "swift-issue-reporting",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/pointfreeco/swift-issue-reporting",

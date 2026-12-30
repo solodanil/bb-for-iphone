@@ -33,6 +33,9 @@ actor DiskCache {
     func folders() -> ProjectFolders? { read("folders").flatMap(ProjectFolders.init) }
     func save(folders: ProjectFolders) { write(folders.raw, to: "folders") }
 
+    func agentLogos() -> [AgentLogo] { (read("agent-logos")?.array ?? []).compactMap(AgentLogo.init) }
+    func save(agentLogos: [AgentLogo]) { write(.array(agentLogos.map(\.json)), to: "agent-logos") }
+
     func outbox() -> [OutgoingMessage] { (read("outbox")?.array ?? []).compactMap(OutgoingMessage.init) }
     func save(outbox: [OutgoingMessage]) { write(.array(outbox.map(\.json)), to: "outbox") }
 
