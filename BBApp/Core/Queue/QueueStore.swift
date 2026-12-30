@@ -19,6 +19,9 @@ final class QueueStore {
     /// Очередь перечитывают по каждому событию, и ответы приходят не по порядку: старый не должен перебить новый.
     @ObservationIgnored private var asked = 0
     @ObservationIgnored private var shown = 0
+    static let pause = Duration.milliseconds(300)
+    @ObservationIgnored private var pausing: Task<Void, Never>?
+    @ObservationIgnored private var isStale = false
 
     init(threadId: String, source: Source) {
         self.threadId = threadId
@@ -34,7 +37,24 @@ final class QueueStore {
         if !loaded.contains(where: { $0.id == message.id }) { loaded.append(message) }
     }
 
-    func refresh() { Task { await load() } }
+    /// События идут пачками: первое перечитывает очередь сразу, остальные вместе после паузы.
+    /// Ответа пауза не ждёт, иначе зависший запрос задержал бы следующие.
+    func refresh() {
+        guard pausing == nil else {
+            isStale = true
+            return
+        }
+        Task { await load() }
+        pausing = Task { [weak self] in
+            try? await Task.sleep(for: Self.pause)
+            guard let self else { return }
+            pausing = nil
+            if isStale {
+                isStale = false
+                refresh()
+            }
+        }
+    }
 
     @discardableResult
     func load() async -> [QueuedMessage]? {

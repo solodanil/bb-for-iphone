@@ -128,6 +128,39 @@ import Testing
         #expect(store.messages.isEmpty)
     }
 
+    @Test func burstOfEventsIsReadTwiceAndEndsWithTheLastOne() async throws {
+        var calls = 0, rows: [JSONValue] = []
+        let store = QueueStore(threadId: "t", source: .init(load: { _ in
+            calls += 1
+            return rows.compactMap(QueuedMessage.init)
+        }, send: { _ in }, delete: { _ in }, report: { _ in }))
+        store.refresh()
+        while calls == 0 { await Task.yield() }
+        rows = [Self.row()]
+        for _ in 0..<20 { store.refresh() }
+        while store.messages.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        try await Task.sleep(for: QueueStore.pause * 2)
+        #expect(store.messages.map(\.id) == ["q"], "о последнем событии не забыли")
+        #expect(calls == 2)
+    }
+
+    @Test func hungRequestDoesNotHoldTheNextOne() async throws {
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        var calls = 0
+        let store = QueueStore(threadId: "t", source: .init(load: { _ in
+            calls += 1
+            guard calls == 1 else { return [Self.row()].compactMap(QueuedMessage.init) }
+            for await _ in gate { break }
+            return []
+        }, send: { _ in }, delete: { _ in }, report: { _ in }))
+        store.refresh()
+        while calls == 0 { await Task.yield() }
+        store.refresh()
+        while store.messages.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(store.messages.map(\.id) == ["q"])
+        open.finish()
+    }
+
     @Test func newMessageIsShownBeforeTheListArrives() async throws {
         let (gate, open) = AsyncStream<Void>.makeStream()
         var calls = 0
