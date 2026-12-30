@@ -120,7 +120,7 @@ function Host() {
       <HtmlPage html={block.code} title="inline-vis" requested={null} remembered={remembered} />
     );
   }
-  if (block.kind === "fence" && block.language === "mermaid") return <Diagram code={block.code} remembered={block.status === "streaming" ? undefined : remembered} />;
+  if (block.kind === "fence" && block.language === "mermaid") return <Diagram code={block.code} isStreaming={block.status === "streaming"} remembered={block.status === "streaming" ? undefined : remembered} />;
   const Renderer = block.kind === "fence" ? fences.get(block.language) : directives.get(block.name);
   if (Renderer === undefined || plugin === null) return null;
   const message = { id: messageId, threadId };

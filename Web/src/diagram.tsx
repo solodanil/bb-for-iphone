@@ -45,7 +45,10 @@ function enlarge(svg: SVGSVGElement): void {
   tell("diagram", { svg: svg.outerHTML, width, height });
 }
 
-export function Diagram({ code, remembered }: { code: string; remembered?: number | undefined }) {
+/** Пока ответ дописывается, схема перерисовывается не чаще: кусков приходит несколько в секунду, а рисунок тяжёлый. */
+const PAUSE_WHILE_STREAMING = 500;
+
+export function Diagram({ code, isStreaming = false, remembered }: { code: string; isStreaming?: boolean; remembered?: number | undefined }) {
   const id = "diagram-" + useId().replace(/\W/g, "");
   const frame = useRef<HTMLDivElement>(null), button = useRef<HTMLButtonElement>(null);
   const [svg, setSvg] = useState<string>();
@@ -57,14 +60,31 @@ export function Diagram({ code, remembered }: { code: string; remembered?: numbe
     observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
     return () => observer.disconnect();
   }, []);
+  const last = useRef({ asked: "", at: -Infinity, number: 0, shown: 0 });
   useEffect(() => {
-    let isCurrent = true;
-    // Пока схема недописана или в ней ошибка, остаётся то, что уже нарисовано, или сам текст.
-    draw(id, code, isDark).then((next) => isCurrent && setSvg(next), () => isCurrent && setHeld(undefined));
-    return () => {
-      isCurrent = false;
+    const state = last.current, asked = `${isDark} ${code}`;
+    // Ответ закончился, а его последний кусок уже нарисован или рисуется.
+    if (state.asked === asked) return;
+    const start = () => {
+      const number = ++state.number;
+      state.asked = asked;
+      state.at = performance.now();
+      // Пока схема недописана или в ней ошибка, остаётся то, что уже нарисовано, или сам текст.
+      draw(id, code, isDark).then(
+        (next) => {
+          // Рисунок мог опоздать к более новому, но не к более новому куску текста.
+          if (number < state.shown) return;
+          state.shown = number;
+          setSvg(next);
+        },
+        () => setHeld(undefined),
+      );
     };
-  }, [id, code, isDark]);
+    const wait = isStreaming ? state.at + PAUSE_WHILE_STREAMING - performance.now() : 0;
+    if (wait <= 0) return start();
+    const timer = setTimeout(start, wait);
+    return () => clearTimeout(timer);
+  }, [id, code, isDark, isStreaming]);
   if (svg === undefined) return <pre className="bb-code" style={held === undefined ? undefined : { height: held, overflow: "hidden" }}>{code}</pre>;
   const press = ({ target }: MouseEvent) => {
     // У ссылок и у узлов с подробностями из genui касание своё.
