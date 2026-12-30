@@ -4,19 +4,28 @@ import Foundation
 nonisolated struct ChatItem: Hashable, Identifiable, Sendable {
     enum Content: Hashable, Sendable {
         case user(text: String, files: [RemoteFile], isPending: Bool)
+        /// Написал агент другого треда: родитель сабтреду или наоборот.
+        case agent(text: String, files: [RemoteFile], sender: String?)
         case assistant(text: String, isFinal: Bool)
         case work(summary: String, steps: [WorkStep])
         /// Законченный ход: всё до последнего ответа убрано под строку «Работал 12 минут».
         case turn(title: String, items: [ChatItem])
         case failure(title: String, detail: String?)
         case note(String)
+        case subthread(SubthreadEvent)
     }
 
     let id: String
     let content: Content
     var edit: MessageEdit?
 
-    var isUser: Bool { if case .user = content { true } else { false } }
+    /// С этого начинается ход. Сообщение другого агента начинает его так же, как сообщение человека.
+    var isUser: Bool {
+        switch content {
+        case .user, .agent: true
+        default: false
+        }
+    }
     var isAnswer: Bool { if case .assistant = content { true } else { false } }
 
     /// Сам этот кусок или что-то внутри свёрнутого хода.
@@ -82,6 +91,9 @@ nonisolated struct ChatFeed: Hashable, Sendable {
             let detail = details.first { $0["path"]?.string == path }
             return RemoteFile(place: place(path), path: path, name: detail?["name"]?.string, size: detail?["sizeBytes"]?.int)
         }
+        if let text = row.agentText {
+            return ChatItem(id: row.id, content: .agent(text: text, files: web + images + files, sender: row.raw["senderThreadId"]?.string))
+        }
         return ChatItem(id: row.id, content: .user(text: row.userText ?? "", files: web + images + files,
                                                    isPending: row.raw["turnRequest"]?["status"]?.string == "pending"),
                         edit: isEditable ? row.edit : nil)
@@ -103,7 +115,12 @@ nonisolated struct ChatFeed: Hashable, Sendable {
                 flush()
                 items.append(ChatItem(id: row.id, content: .assistant(text: text, isFinal: false)))
             case ("conversation", _, _):
-                continue
+                let events = row.subthreadEvents
+                guard !events.isEmpty else { continue }
+                flush()
+                for (index, event) in events.enumerated() {
+                    items.append(ChatItem(id: index == 0 ? row.id : "\(row.id)-\(index)", content: .subthread(event)))
+                }
             case ("system", _, "error"):
                 flush()
                 items.append(ChatItem(id: row.id, content: .failure(title: "Агент остановился", detail: row.raw["detail"]?.string ?? row.raw["title"]?.string)))

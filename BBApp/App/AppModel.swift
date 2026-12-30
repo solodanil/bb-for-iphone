@@ -149,6 +149,9 @@ final class AppModel {
     /// Тред из поиска или только что созданный: в списке его ещё нет.
     private var openedOutsideList: ThreadSummary?
 
+    /// Родитель открытого сабтреда, если он ещё в списке.
+    var openParent: ThreadSummary? { openThread?.parentId.flatMap { id in threads.first { $0.id == id } } }
+
     func project(of thread: ThreadSummary) -> Project? { projects.first { $0.id == thread.projectId } }
 
     func accessChanged() {

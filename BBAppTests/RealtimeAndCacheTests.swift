@@ -182,6 +182,34 @@ struct ChatItemTests {
         #expect(ChatFeed.place(of: 11, in: rows) == nil)
     }
 
+    private func system(_ id: String, _ kind: String, _ subject: JSONValue) -> TimelineRow {
+        row(id, ["kind": "conversation", "role": "user", "text": "[bb system]", "initiator": "system", "systemMessageKind": .string(kind), "systemMessageSubject": subject])
+    }
+
+    @Test func subthreadOutcomesAreShown() {
+        let feed = ChatFeed(rows: [
+            user("1", "Проверь"), reply("2", "Отдал на ревью"),
+            system("3", "child-completed", ["kind": "thread", "threadId": "thr_a", "threadName": "Ревью"]),
+            system("4", "tool-result-delivered", ["kind": "tool-call", "toolName": "ask_owner"]),
+            system("5", "child-outcome-batch", ["kind": "thread-batch", "count": 2, "outcomes": [["threadId": "thr_a", "status": "failed"], ["threadId": "thr_b", "status": "interrupted"]]]),
+            reply("6", "Готово")
+        ], isWorking: false)
+        #expect(feed.items.map(\.id) == ["1", "2", "3", "5", "5-1", "6"])
+        #expect(feed.items[2].content == .subthread(.init(thread: "thr_a", name: "Ревью", outcome: .completed)))
+        #expect(feed.items[4].content == .subthread(.init(thread: "thr_b", name: nil, outcome: .interrupted)))
+    }
+
+    @Test func agentMessageIsNotTakenForThePerson() {
+        let feed = ChatFeed(rows: [
+            user("1", "Проверь"), reply("2", "Готово"),
+            row("3", ["kind": "conversation", "role": "user", "initiator": "agent", "senderThreadId": "thr_p", "text": "[bb message from thread:thr_p]\n\nВторой круг"]),
+            reply("4", "Замечаний нет")
+        ], isWorking: false)
+        #expect(feed.items.map(\.id) == ["1", "2", "3", "4"])
+        #expect(feed.items[2].content == .agent(text: "Второй круг", files: [], sender: "thr_p"))
+        #expect(feed.items[2].isUser && feed.items[2].edit == nil)
+    }
+
     @Test func finishedTurnFoldsUnderItsDuration() {
         let feed = ChatFeed(rows: [
             user("1", "Собери", at: 0), reply("2", "Начинаю", at: 1000),

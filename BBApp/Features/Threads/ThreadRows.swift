@@ -198,12 +198,7 @@ nonisolated struct ThreadTree {
 
         private func family(_ thread: ThreadSummary) -> [ThreadSummary] { [thread] + (childrenOf[thread.id] ?? []).flatMap(family) }
 
-        private func mark(of threads: [ThreadSummary]) -> ThreadListRow.Mark {
-            if threads.contains(where: { $0.activity == .waiting }) { return .waiting }
-            if threads.contains(where: { $0.activity == .working }) { return .working }
-            if threads.contains(where: { $0.activity == .failed && $0.isUnread }) { return .failed }
-            return threads.contains(where: \.isUnread) ? .unread : .none
-        }
+        private func mark(of threads: [ThreadSummary]) -> ThreadListRow.Mark { .init(of: threads) }
 
         private func rank(_ thread: ThreadSummary) -> Int {
             let family = family(thread)

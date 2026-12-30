@@ -89,6 +89,7 @@ struct ChatView: View {
     /// Пока правят старое сообщение, черновик нового ждёт на диске.
     @State private var editing: MessageEdit?
     @State private var isSaving = false
+    @State private var showsSubthreads = false
     /// Новый вопрос едет от поля ввода к верху экрана. Якорь снизу в это время выключен: он перебросил бы ленту мгновенно.
     @State private var isRaising = false
     /// Последнее отправленное отсюда: в ленте сервера оно проявляется с той же прозрачности, что была при отправке.
@@ -249,6 +250,7 @@ struct ChatView: View {
             return .handled
         })
         .opensChatLinks(opener)
+        .sheet(isPresented: $showsSubthreads) { SubthreadsSheet(threadId: store.threadId) { routes.thread($0, nil) } }
         // Каждый заход, конец хода и новое соединение: готовую подсказку сервер отдаст ещё раз, а не соберёт заново.
         .task(id: canSuggest && model.realtime?.isConnected == true) {
             if canSuggest, model.realtime?.isConnected == true { await model.suggestions?.request() }
@@ -424,18 +426,27 @@ struct ChatView: View {
     private var header: some View {
         HStack(spacing: 12) {
             GlassIconButton(title: "Треды", icon: "ui-menu", action: showList)
-            VStack(spacing: 0) {
-                Text(model.openThread?.title ?? "").font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
-                if let project = model.openThread.flatMap(model.project) {
-                    Text(project.name).font(.bb(.footnote)).foregroundStyle(BBColor.secondary)
+            if let parent = model.openParent {
+                Button { routes.thread(parent.id, nil) } label: {
+                    heading {
+                        HStack(spacing: 2) {
+                            Icon("ui-back", size: 14)
+                            Text(parent.title)
+                        }
+                    }
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(model.openThread?.title ?? ""), сабтред треда \(parent.title)")
+                .accessibilityHint("Открывает родительский тред")
+                .accessibilityIdentifier("parent-thread")
+            } else {
+                heading { if let project = model.openThread.flatMap(model.project) { Text(project.name) } }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             Menu {
                 if let thread = model.openThread {
+                    SubthreadsMenuItem(threadId: thread.id, showsAll: $showsSubthreads)
                     ThreadActions(thread: thread) {
                         showList()
                         model.closeThread()
@@ -451,12 +462,27 @@ struct ChatView: View {
         .padding(.bottom, 10)
     }
 
+    /// Название треда и строка под ним: проект, а у сабтреда родитель.
+    private func heading(@ViewBuilder _ note: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            Text(model.openThread?.title ?? "").font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
+            note().font(.bb(.footnote)).foregroundStyle(BBColor.secondary)
+        }
+        .lineLimit(1)
+        .frame(maxWidth: .infinity, minHeight: 44)
+        .contentShape(.rect)
+    }
+
     private func footer(_ proxy: ScrollViewProxy) -> some View {
         VStack(spacing: 10) {
             if store.window != nil, let error = store.error {
                 Text("\(error.message), показано сохранённое").font(.bb(.footnote)).foregroundStyle(BBColor.secondary)
             }
-            composer(proxy)
+            // Без сабтредов плашка не должна оставлять просвет, поэтому отступ у неё свой.
+            VStack(spacing: 0) {
+                SubthreadsPill(threadId: store.threadId, showsAll: $showsSubthreads)
+                composer(proxy)
+            }
         }
         // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ. Меню прикрепления и панель модели её накрывают.
         .background(alignment: .top) {
@@ -739,6 +765,10 @@ struct ChatItemView: View {
         case .user(let text, let files, let isPending):
             UserMessage(text: text, files: files, isPending: isPending, isJustSent: isJustSent,
                         edit: item.edit.flatMap { target in edit.map { edit in { edit(target) } } })
+        case .agent(let text, let files, let sender):
+            AgentMessageView(text: text, files: files, sender: sender)
+        case .subthread(let event):
+            SubthreadEventView(event: event)
         case .assistant(let text, let isFinal):
             VStack(alignment: .leading, spacing: 16) {
                 let thread = model.timeline?.threadId ?? ""

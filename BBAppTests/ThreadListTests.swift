@@ -61,6 +61,26 @@ struct ThreadTreeTests {
         #expect(rows.map(\.depth) == [0, 0, 0, 0, 1, 2, 2, 3, 2])
     }
 
+    @Test func subthreadsPutUrgentFirstAndKeepNesting() {
+        let family = Subthreads(of: "a", in: [
+            thread("a"), thread("готов", hoursAgo: 0.1, ["parentThreadId": "a", "lastReadAt": 0]), thread("работает", hoursAgo: 3, ["parentThreadId": "a", "status": "active"]),
+            thread("тихий", hoursAgo: 5, ["parentThreadId": "a"]), thread("внук", hoursAgo: 6, ["parentThreadId": "тихий", "hasPendingInteraction": true]),
+            thread("скрытый", ["parentThreadId": "a", "visibility": "hidden"]), thread("чужой")
+        ])
+        #expect(family.rows.map(\.id) == ["тихий", "внук", "работает", "готов"])
+        #expect(family.rows.map(\.depth) == [0, 1, 0, 0])
+        #expect(family.rows.map(\.mark) == [.none, .waiting, .working, .unread])
+        #expect(family.active.map(\.id) == ["внук", "работает"] && family.title == "2 сабтреда" && family.mark == .waiting)
+    }
+
+    @Test func subthreadsNameTheOnlyActiveOneAndSurviveLoops() {
+        let one = Subthreads(of: "a", in: [thread("a"), thread("b", ["parentThreadId": "a", "status": "active"]), thread("c", ["parentThreadId": "a"])])
+        #expect(one.title == "b" && one.mark == .working && one.rows.count == 2)
+        #expect(Subthreads(of: "a", in: [thread("a", ["parentThreadId": "b"]), thread("b", ["parentThreadId": "a"])]).rows.map(\.id) == ["b"])
+        let none = Subthreads(of: "b", in: [thread("a")])
+        #expect(none.rows.isEmpty && none.active.isEmpty && none.mark == .none)
+    }
+
     @Test func longListsFold() {
         let threads = (0..<12).map { thread("t\($0)", hoursAgo: Double($0)) }
         #expect(rows(threads).contains { $0.kind == .fold(title: "Ещё 5", isOpen: false) })
