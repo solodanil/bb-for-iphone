@@ -105,11 +105,13 @@ nonisolated struct ChatFeed: Hashable, Sendable {
     private static func answer(_ rows: [TimelineRow], startedAt: Date?, isActive: Bool, folds: Bool) -> [ChatItem] {
         var items: [ChatItem] = []
         var work: [TimelineRow] = []
+        /// Первый шаг группы, даже если он ещё идёт: по нему раскрытую группу узнают, когда он закончится и встанет перед остальными.
+        var start: String?
         func flush() {
-            defer { work = [] }
+            defer { (work, start) = ([], nil) }
             let steps = work.compactMap(WorkStep.init)
-            guard let first = work.first, !steps.isEmpty else { return }
-            items.append(ChatItem(id: "work-" + first.id, content: .work(summary: WorkSummary(work).text, steps: steps)))
+            guard let start, !steps.isEmpty else { return }
+            items.append(ChatItem(id: "work-" + start, content: .work(summary: WorkSummary(work).text, steps: steps)))
         }
         for row in rows {
             switch (row.kind, row.raw["role"]?.string, row.raw["systemKind"]?.string) {
@@ -136,6 +138,7 @@ nonisolated struct ChatFeed: Hashable, Sendable {
                 flush()
                 items.append(ChatItem(id: row.id, content: .turn(title: worked(from: row.raw["startedAt"]?.date, to: row.raw["completedAt"]?.date), items: [])))
             default:
+                start = start ?? row.id
                 // Незаконченный шаг виден в живой строке внизу.
                 if isActive, row.raw["status"]?.string == "pending" { continue }
                 work.append(row)
