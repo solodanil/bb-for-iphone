@@ -11,6 +11,13 @@ nonisolated enum RemoteFiles {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
+    /// Скачана ли копия после того, как о файле написали.
+    static func isCurrent(_ copy: URL, for file: RemoteFile) -> Bool {
+        guard let date = file.date else { return true }
+        let saved = try? FileManager.default.attributesOfItem(atPath: copy.path)[.modificationDate] as? Date
+        return saved.map { $0 >= date } ?? false
+    }
+
     @concurrent static func save(_ data: Data, for file: RemoteFile) async throws -> URL {
         let url = location(file)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -18,6 +25,7 @@ nonisolated enum RemoteFiles {
         return url
     }
 
+    static func forget(_ file: RemoteFile) { try? FileManager.default.removeItem(at: location(file)) }
     static func clear() { try? FileManager.default.removeItem(at: root) }
 
     /// Миниатюра читается сразу уменьшенной: в ленте может быть десяток больших снимков.

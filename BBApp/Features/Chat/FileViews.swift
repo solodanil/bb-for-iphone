@@ -142,6 +142,8 @@ private struct RemoteFileView<Content: View>: View {
             let url = try await model.localCopy(of: file)
             image = await RemoteFiles.thumbnail(url, maxSide: maxSide)
             problem = image == nil ? "Не картинка" : nil
+            // Сайт мог ответить страницей вместо картинки: в следующий раз спросим снова. Открытый в просмотре файл не трогаем.
+            if image == nil, preview == nil, case .web = file.place { RemoteFiles.forget(file) }
         } catch is CancellationError {
         } catch {
             problem = (error as? APIError)?.message ?? "Не открылось"

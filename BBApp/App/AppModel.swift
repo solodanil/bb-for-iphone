@@ -612,8 +612,8 @@ final class AppModel {
 
     /// Копия файла из ленты на телефоне: из неё и миниатюра, и просмотр.
     func localCopy(of file: RemoteFile) async throws -> URL {
-        if let known = RemoteFiles.known(file) { return known }
-        return try await RemoteFiles.save(try await requireAPI().content(of: file), for: file)
+        if let known = RemoteFiles.known(file), RemoteFiles.isCurrent(known, for: file) { return known }
+        return try await freshCopy(of: file)
     }
 
     /// Файл по ссылке из чата мог измениться, поэтому берём его заново, а сохранённый только без сети.

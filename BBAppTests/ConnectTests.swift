@@ -316,6 +316,14 @@ struct SessionTests {
         return PagesModel { api }
     }
 
+    @Test func siteErrorIsNotAPicture() async throws {
+        StubProtocol.handler = { $0.url!.path == "/a.png" ? (200, "image/png", "картинка") : (404, "text/html", "<html>") }
+        let api = BBAPI(server: server, sessions: keeper(MemoryStore(StoredAccess(device: device, session: session("ok", minutes: 60)))), urlSession: StubProtocol.session())
+        func content(_ path: String) async throws -> Data { try await api.content(of: RemoteFile(place: .web(URL(string: "https://a.ru" + path)!), path: path)) }
+        #expect(try await content("/a.png") == Data("картинка".utf8))
+        await #expect(throws: APIError.http(status: 404, code: "site")) { try await content("/b.png") }
+    }
+
     @Test func quickTaskEditsGoOneAfterAnother() async throws {
         nonisolated(unsafe) var asked: [String] = []
         StubProtocol.handler = { request in
