@@ -98,7 +98,7 @@ struct ThreadListView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .refreshable { model.refreshList() }
+        .refreshable { model.refreshList(withProjects: true) }
         .gesture(RowSwipeGuard())
         // Кнопки назад нет, есть свайп; с VoiceOver в чат возвращает жест «назад».
         .accessibilityAction(.escape, showChat)
@@ -244,7 +244,7 @@ struct ThreadListView: View {
             } else if let error = model.listError {
                 VStack(spacing: 16) {
                     Text(error.message).font(.bb(.body)).foregroundStyle(BBColor.secondary)
-                    Button("Повторить") { model.refreshList() }.font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
+                    Button("Повторить") { model.refreshList(withProjects: true) }.font(.bb(.body, .semibold)).foregroundStyle(BBColor.text)
                 }
             } else {
                 WorkingMark()

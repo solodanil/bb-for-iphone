@@ -53,6 +53,7 @@ final class AppModel {
     @ObservationIgnored private var device: DeviceCredential?
     @ObservationIgnored private var listRefresh: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
+    @ObservationIgnored private var projectsRefresh = ProjectsRefresh()
     /// Чьи логотипы уже спросили с этого запуска: у агента его может и не быть.
     @ObservationIgnored private var askedLogos: Set<String> = []
     @ObservationIgnored private var logosLoad: Task<Void, Never>?
@@ -225,7 +226,7 @@ final class AppModel {
                 await restoreUnsent()
             }
         }
-        refreshList()
+        refreshList(withProjects: true)
     }
 
     /// Очередь и черновики прошлого запуска. Пока они не прочитаны, на диск вместо них ничего не ложится, и файлы вложений не убираются.
@@ -258,7 +259,7 @@ final class AppModel {
             takeUnsentReplies()
             isListOutdated = true
             timeline?.reload()
-            refreshList()
+            refreshList(withProjects: true)
             // Сигнал мог пройти мимо, пока приложение спало.
             if let suggestions { Task { await suggestions.refresh() } }
             outbox.wake()
@@ -577,7 +578,7 @@ final class AppModel {
         addedProjects += 1
         projects = projects.filter { $0.id != project.id } + [project]
         await cache.save(projects: projects)
-        refreshList()
+        refreshList(withProjects: true)
     }
 
     // MARK: Файлы
@@ -863,7 +864,9 @@ final class AppModel {
 
     private func saveErrands() { UserDefaults.standard.set(errands.stored, forKey: Self.errandsKey) }
 
-    func refreshList() {
+    /// Проекты, папки и иконки перечитываются по просьбе, а без неё изредка.
+    func refreshList(withProjects: Bool = false) {
+        if withProjects { projectsRefresh.need() }
         guard let api else { return }
         guard listRefresh == nil else {
             listIsStale = true
@@ -883,18 +886,23 @@ final class AppModel {
     }
 
     private func loadList(_ api: BBAPI) async {
-        let added = addedProjects
+        let added = addedProjects, knownFolders = folders, asksProjects = projectsRefresh.begin(at: .now)
+        var hasProjects = !asksProjects
+        defer { if !hasProjects { projectsRefresh.failed(at: .now) } }
         do {
-            async let nextProjects = try? api.projects()
-            async let nextFolders = try? api.folders()
+            async let nextProjects = asksProjects ? try? api.projects() : nil
+            async let nextFolders = asksProjects ? try? api.folders(known: knownFolders) : nil
             let asked = Date.now
             let archived = pendingArchive.confirmed
             let loaded = try await api.threads()
             guard !Task.isCancelled else { return }
             pendingArchive.forget(archived)
-            let next = loaded.filter { !pendingArchive.hides($0.id) }
+            let changed = await ThreadSummary.changes(in: loaded.filter { !pendingArchive.hides($0.id) }, since: threads)
+            guard !Task.isCancelled else { return }
+            // Пока сравнивали, тред могли смахнуть.
+            let next = (changed ?? loaded).filter { !pendingArchive.hides($0.id) }
             let shown = openThread
-            if next != threads { threads = next }
+            if changed != nil { threads = next }
             listError = nil
             hasLoadedList = true
             listUpdatedAt = .now
@@ -910,11 +918,14 @@ final class AppModel {
             loadAgentLogos(api)
             await cache.save(threads: next)
             // Список, который запросили до создания проекта, о нём не знает.
-            if let projects = await nextProjects, added == addedProjects, projects != self.projects {
+            let projects = await nextProjects, answer = await nextFolders
+            guard !Task.isCancelled else { return }
+            if asksProjects { hasProjects = projects != nil && answer?.isWhole == true }
+            if let projects, added == addedProjects, projects != self.projects {
                 self.projects = projects
                 await cache.save(projects: projects)
             }
-            if let folders = await nextFolders, folders != self.folders {
+            if let folders = answer?.value, folders != self.folders {
                 show(folders)
                 await cache.save(folders: folders)
             }
@@ -974,7 +985,7 @@ final class AppModel {
     }
 
     private func connected() {
-        refreshList()
+        refreshList(withProjects: true)
         Task { await push.refresh() }
         outbox.wake()
         dictation.wake()
@@ -989,9 +1000,11 @@ final class AppModel {
             guard timeline?.threadId == id else { return }
             timeline?.receive(payload)
         case .threadsChanged, .projectsChanged:
-            refreshList()
+            refreshList(withProjects: event == .projectsChanged)
             if let timeline { refreshQueue(timeline.threadId) }
             interactions?.refresh()
+        case .plugin(ProjectFolders.plugin, _, _):
+            refreshList(withProjects: true)
         case .plugin("today", "changed", _):
             Task { await pages.refreshToday() }
         case .plugin(let id, let channel, let payload):

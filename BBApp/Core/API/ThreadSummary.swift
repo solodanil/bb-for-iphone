@@ -58,6 +58,19 @@ nonisolated struct ThreadSummary: Hashable, Identifiable, Sendable {
     /// Как «Copy link» на вебе: сервер сам откроет тред в его проекте.
     func link(on server: URL) -> URL { server.appending(path: "threads/\(id)") }
 
+    /// Новый список, в котором неизменившиеся треды остались прежними: сравнить их потом почти ничего не стоит.
+    /// `nil`, если не изменилось ничего.
+    @concurrent static func changes(in next: [ThreadSummary], since known: [ThreadSummary]) async -> [ThreadSummary]? {
+        let old = Dictionary(known.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+        var isChanged = next.map(\.id) != known.map(\.id)
+        let merged = next.map { thread in
+            if let same = old[thread.id], same == thread { return same }
+            isChanged = true
+            return thread
+        }
+        return isChanged ? merged : nil
+    }
+
     /// Меняет поля сразу, не дожидаясь, пока сервер пришлёт новый список.
     func with(_ fields: [String: JSONValue]) -> ThreadSummary {
         guard let object = raw.object else { return self }
