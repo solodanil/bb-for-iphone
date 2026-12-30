@@ -400,12 +400,16 @@ final class AppModel {
         markRead(thread)
     }
 
+    /// Тред из списка. Приложение только запустилось: список с диска вот-вот появится, а сервер ответит позже.
+    func listed(_ id: String) async -> ThreadSummary? {
+        dropOldConnections()
+        await cachedList?.value
+        return threads.first { $0.id == id }
+    }
+
     /// Тред со страницы плагина или из уведомления: он может быть и в архиве, тогда его нет в списке.
     func thread(_ id: String) async -> ThreadSummary? {
-        dropOldConnections()
-        // Приложение только запустилось: список с диска вот-вот появится, а сервер ответит позже.
-        await cachedList?.value
-        if let known = threads.first(where: { $0.id == id }) { return known }
+        if let known = await listed(id) { return known }
         do { return try await requireAPI().thread(id) } catch {
             actionError = Self.isGone(error) ? Self.goneThread : (error as? APIError)?.message
             return nil
