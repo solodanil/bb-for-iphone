@@ -59,3 +59,50 @@ struct MultipartTests {
         #expect(restored?.json == message.json && restored?.attachments == message.attachments && restored?.steers == true)
     }
 }
+
+struct PastedFileTests {
+    @Test func picturesAndFilesAreAttached() {
+        #expect(PastedFile.type(in: ["public.png"]) == "public.png")
+        // Картинка из Safari: за ней адрес.
+        #expect(PastedFile.type(in: ["public.jpeg", "public.url", "public.utf8-plain-text"]) == "public.jpeg")
+        #expect(PastedFile.type(in: ["com.adobe.pdf"]) == "com.adobe.pdf")
+        #expect(PastedFile.type(in: ["public.zip-archive"]) == "public.zip-archive")
+        #expect(PastedFile.type(in: ["public.mpeg-4"]) == "public.mpeg-4")
+    }
+
+    @Test func textStaysText() {
+        #expect(PastedFile.type(in: ["public.utf8-plain-text"]) == nil)
+        #expect(PastedFile.type(in: ["public.url", "public.utf8-plain-text"]) == nil)
+        #expect(PastedFile.type(in: ["com.apple.flat-rtfd", "public.utf8-plain-text"]) == nil)
+        // Таблица отдаёт ещё и свой снимок.
+        #expect(PastedFile.type(in: ["public.html", "public.utf8-plain-text", "public.png"]) == nil)
+        #expect(PastedFile.type(in: []) == nil)
+    }
+
+    @Test func textFileIsNotText() {
+        #expect(PastedFile.type(in: ["public.plain-text"], openable: ["public.plain-text"]) == "public.plain-text")
+        #expect(PastedFile.type(in: ["public.file-url", "public.utf8-plain-text", "com.adobe.pdf"]) == "com.adobe.pdf")
+    }
+
+    @Test func nameGetsExtension() {
+        #expect(PastedFile.name(nil, type: "public.png") == "Фото.png")
+        #expect(PastedFile.name("Отчёт v1.2", type: "com.adobe.pdf") == "Отчёт v1.2.pdf")
+        #expect(PastedFile.name("a/b.pdf", type: "com.adobe.pdf") == "a_b.pdf")
+        #expect(PastedFile.name(" ", type: "com.adobe.pdf") == "Файл.pdf")
+    }
+
+    @MainActor @Test func pastedFileIsStored() async throws {
+        let provider = NSItemProvider()
+        provider.suggestedName = "Счёт"
+        provider.registerDataRepresentation(forTypeIdentifier: "com.adobe.pdf", visibility: .all) { done in
+            done(Data("%PDF".utf8), nil)
+            return nil
+        }
+        let pending = try #require(PastedFile.pending(provider))
+        #expect(pending.name == "Счёт.pdf" && !pending.isImage)
+        let file = try await pending.prepare(pending.id)
+        defer { AttachmentFiles.remove([file]) }
+        #expect(file.id == pending.id && file.name == "Счёт.pdf" && file.mimeType == "application/pdf" && file.size == 4)
+        #expect(try Data(contentsOf: file.file) == Data("%PDF".utf8))
+    }
+}

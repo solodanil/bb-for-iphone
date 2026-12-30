@@ -65,8 +65,9 @@ function square(r, g, b) {
   const line = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(size).fill(Buffer.from([r, g, b])))]);
   return "data:image/png;base64," + Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.concat(Array(size).fill(line)))), chunk("IEND", Buffer.alloc(0))]).toString("base64");
 }
+const svg = (body) => "data:image/svg+xml;base64," + Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">${body}</svg>`).toString("base64");
 const icons = { "project:proj_personal": "glyph:message", "project:proj_trip": "glyph:plane", "project:proj_vlog": "glyph:mountain", "project:proj_app": square(40, 42, 48), "project:proj_ios": "glyph:smartphone",
-  "folder:studio": square(70, 70, 230), "folder:apps": square(5, 163, 209), "folder:clients": square(20, 20, 22), "folder:learning": "glyph:graduation", "folder:life": "glyph:home", "folder:tools": "glyph:wrench" };
+  "folder:studio": square(70, 70, 230), "folder:apps": svg('<rect width="24" height="24" rx="6" fill="#05A3D1"/><path d="M7 12h10M12 7v10" stroke="#fff" stroke-width="2"/>'), "folder:clients": square(20, 20, 22), "folder:learning": "glyph:graduation", "folder:life": "glyph:home", "folder:tools": "glyph:wrench" };
 if (process.argv[3] === "projects") {
   const more = [["site", "Сайт", "clients", "globe"], ["shop", "Магазин", "clients", "star"], ["course", "Курс", "learning", "graduation"], ["thesis", "Статья", "learning", "message"], ["home", "Ремонт", "life", "home"],
     ["run", "Марафон", "life", "mountain"], ["bot", "Чат-бот", "tools", "wrench"], ["watch", "watch-app", "apps", "smartphone"], ["music", "Музыка", "studio", "message"], ["photo", "Фотоархив 2026", "life", "home"]];

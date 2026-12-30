@@ -123,7 +123,7 @@ struct ProjectIcon: View {
 
     var body: some View {
         Group {
-            if case .logo(let key) = art, model.logos[key] != nil {
+            if case .logo(let key) = art, let image = model.logos[key], !image.isTemplate {
                 ArtView(art: art, size: size)
             } else {
                 RoundedRectangle(cornerRadius: size / 4, style: .continuous).fill(BBColor.bubble)

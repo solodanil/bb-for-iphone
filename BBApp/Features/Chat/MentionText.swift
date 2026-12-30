@@ -93,7 +93,7 @@ struct MentionText: View {
             guard let model else { return .glyph("glyph-folder", BBColor.secondary) }
             switch ProjectPickerTree(projects: model.projects, folders: model.folders).art(of: id) {
             case .glyph(let name, let color): return .glyph(UIImage(named: "glyph-" + name) == nil ? "glyph-folder" : "glyph-" + name, BBColor.folder(color))
-            case .logo(let key): return model.logos[key].map { .picture($0) } ?? .glyph("glyph-folder", BBColor.secondary)
+            case .logo(let key): return model.logos[key].map { .picture($0, ink: BBColor.text) } ?? .glyph("glyph-folder", BBColor.secondary)
             case .provider: return .glyph("glyph-folder", BBColor.secondary)
             case .dot(let color): return .dot(BBColor.folder(color))
             }
@@ -135,7 +135,8 @@ private nonisolated struct TailAttribute: TextAttribute {}
 private nonisolated struct MentionAttribute: TextAttribute {
     enum Icon: Hashable, Sendable {
         case glyph(String, Color)
-        case picture(UIImage)
+        /// Чернила нужны только знаку без своих цветов.
+        case picture(UIImage, ink: Color)
         case dot(Color)
         /// Те же кольца, что у TaskStatusMark на странице задач.
         case status(TaskItem.Status, ink: Color, faint: Color)
@@ -196,13 +197,10 @@ private nonisolated struct MentionRenderer: TextRenderer {
         let rect = CGRect(x: box.minX + side * 0.4, y: box.midY - side / 2, width: side, height: side)
         switch icon {
         case .glyph(let name, let color):
-            // Свой цвет шаблонной картинке в TextRenderer не задать, поэтому красим её поверх.
-            context.drawLayer { layer in
-                layer.draw(Image(name), in: rect)
-                layer.blendMode = .sourceAtop
-                layer.fill(Path(rect), with: .color(color))
-            }
-        case .picture(let image):
+            stencil(Image(name), color, in: rect, context)
+        case .picture(let image, let ink) where image.isTemplate:
+            stencil(Image(uiImage: image), ink, in: rect, context)
+        case .picture(let image, _):
             var context = context
             context.clip(to: Path(roundedRect: rect, cornerRadius: side / 4, style: .continuous))
             context.draw(Image(uiImage: image), in: rect)
@@ -214,6 +212,15 @@ private nonisolated struct MentionRenderer: TextRenderer {
 }
 
 private nonisolated extension MentionRenderer {
+    /// Свой цвет шаблонной картинке в TextRenderer не задать, поэтому красим её поверх.
+    func stencil(_ image: Image, _ color: Color, in rect: CGRect, _ context: GraphicsContext) {
+        context.drawLayer { layer in
+            layer.draw(image, in: rect)
+            layer.blendMode = .sourceAtop
+            layer.fill(Path(rect), with: .color(color))
+        }
+    }
+
     func draw(_ status: TaskItem.Status, ink: Color, faint: Color, in rect: CGRect, _ context: GraphicsContext) {
         let side = rect.width, width = side * 0.09, center = CGPoint(x: rect.midX, y: rect.midY)
         let ring = Path(ellipseIn: rect.insetBy(dx: width / 2, dy: width / 2))

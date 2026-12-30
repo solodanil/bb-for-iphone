@@ -31,9 +31,13 @@ final class TimelineStore {
     @ObservationIgnored private var isOpen = false
     /// На экране ещё копия с диска или лента, пролежавшая в фоне: первый ответ сервера важнее её, даже если счётчик у него меньше.
     private var isFromDisk = false
+    /// Копия с диска заранее обновлена, и последний ответ в ней уже есть.
+    private var isWarm = false
+    @ObservationIgnored private let hasWarmCopy: Bool
 
-    init(threadId: String, source: Source) {
+    init(threadId: String, source: Source, hasWarmCopy: Bool = false) {
         self.threadId = threadId
+        self.hasWarmCopy = hasWarmCopy
         self.source = source
     }
 
@@ -47,6 +51,9 @@ final class TimelineStore {
     /// Лента пришла с сервера: новый ответ в ней точно есть.
     var isFresh: Bool { window != nil && !isFromDisk }
 
+    /// Последний ответ уже в ленте, даже если сервер ещё не подтвердил остальное.
+    var hasLatestAnswer: Bool { isFresh || window != nil && isWarm }
+
     var hasOlder: Bool { loaded?.olderCursor != nil }
 
     func open() async {
@@ -55,6 +62,7 @@ final class TimelineStore {
         if window == nil, let cached = await source.cached(threadId), window == nil {
             accept(cached)
             isFromDisk = true
+            isWarm = hasWarmCopy
         }
         guard isOpen else { return }
         source.watch(threadId, window?.tag)
@@ -65,6 +73,7 @@ final class TimelineStore {
     /// Приложение ушло в фон: до первого ответа сервера лента на экране считается старой копией.
     func markStale() {
         if window != nil { isFromDisk = true }
+        isWarm = false
         // Запрос, который застал сон, может висеть до тайм-аута и не пускать новый.
         refresh?.cancel()
         refresh = nil

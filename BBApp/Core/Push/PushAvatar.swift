@@ -51,8 +51,8 @@ nonisolated enum PushAvatar {
         let image: UIImage, part: CGFloat
         switch art {
         case .logo(let data):
-            guard let logo = UIImage(data: data) else { return nil }
-            image = logo
+            guard let logo = IconPicture.image(data) else { return nil }
+            image = logo.isTemplate ? logo.withTintColor(ink, renderingMode: .alwaysOriginal) : logo
             part = fillsCircle(logo) ? 1 : 0.65
         case .glyph(let name, let color):
             guard let glyph = UIImage(named: "glyph-" + name) ?? UIImage(named: "glyph-folder") else { return nil }

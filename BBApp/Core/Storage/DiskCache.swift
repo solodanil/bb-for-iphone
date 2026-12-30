@@ -43,6 +43,9 @@ actor DiskCache {
         return (outbox, Drafts.Saved(texts: texts, files: kept.filter { !$0.value.isEmpty }))
     }
 
+    func agentLogos() -> [AgentLogo] { (read("agent-logos")?.array ?? []).compactMap(AgentLogo.init) }
+    func save(agentLogos: [AgentLogo]) { write(.array(agentLogos.map(\.json)), to: "agent-logos") }
+
     func save(outbox: [OutgoingMessage]) { write(.array(outbox.map(\.json)), to: "outbox") }
 
     func save(drafts: Drafts.Saved) {

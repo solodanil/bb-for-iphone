@@ -11,6 +11,8 @@ final class AppModel {
     private(set) var projects: [Project] = []
     private(set) var folders: ProjectFolders?
     private(set) var logos: [String: UIImage] = [:]
+    /// Логотипы агентов, которых нет в самом приложении.
+    private(set) var agentLogos: [String: (image: UIImage, logo: AgentLogo)] = [:]
     private(set) var listUpdatedAt: Date?
     /// Сообщения, которые ждут своей очереди в открытом треде.
     private(set) var queue: QueueStore?
@@ -51,10 +53,15 @@ final class AppModel {
     @ObservationIgnored private var device: DeviceCredential?
     @ObservationIgnored private var listRefresh: Task<Void, Never>?
     @ObservationIgnored private var listIsStale = false
+    /// Чьи логотипы уже спросили с этого запуска: у агента его может и не быть.
+    @ObservationIgnored private var askedLogos: Set<String> = []
+    @ObservationIgnored private var logosLoad: Task<Void, Never>?
     @ObservationIgnored private var pendingArchive = PendingArchive()
     @ObservationIgnored private var isActive = false
     /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
     @ObservationIgnored private var sleptAt: Date? = .now
+    /// Держит свежими ленты тредов, которые скорее всего откроют следующими.
+    @ObservationIgnored private var warmer: TimelineWarmer?
     @ObservationIgnored private var cachedList: Task<Void, Never>?
     /// Дочитывает очередь и черновики, если с первого раза не вышло.
     @ObservationIgnored private var restoring: Task<Void, Never>?
@@ -163,6 +170,8 @@ final class AppModel {
             realtime = nil
             listRefresh?.cancel()
             listRefresh = nil
+            warmer?.stop()
+            warmer = nil
             api = nil
             device = nil
             push.signedOut()
@@ -173,6 +182,14 @@ final class AppModel {
         shareAccess(next)
         let api = BBAPI(server: next.server, sessions: sessions)
         self.api = api
+        let cache = cache
+        warmer?.stop()
+        warmer = TimelineWarmer(source: .init(
+            latest: { try await api.timeline(thread: $0, after: $1) },
+            cached: { await cache.timeline(thread: $0) },
+            save: { await cache.save(timeline: $0, thread: $1) },
+            isOpen: { [weak self] in self?.timeline?.threadId == $0 }
+        ))
         let realtime = RealtimeClient { URLSessionSocket(request: try await api.socketRequest()) }
         realtime.onEvent = { [weak self] in self?.handle($0) }
         realtime.onConnect = { [weak self] in self?.connected() }
@@ -251,6 +268,7 @@ final class AppModel {
             // Запрос, который застанет сон, задержал бы свежий список.
             listRefresh?.cancel()
             listRefresh = nil
+            warmer?.stop()
             dictation.interrupt()
             realtime?.suspend()
             timeline?.flush()
@@ -292,6 +310,10 @@ final class AppModel {
         projects = []
         folders = nil
         logos = [:]
+        agentLogos = [:]
+        askedLogos = []
+        logosLoad?.cancel()
+        logosLoad = nil
         homeQuestions.clear()
         errands = ErrandBook()
         UserDefaults.standard.removeObject(forKey: Self.errandsKey)
@@ -351,7 +373,7 @@ final class AppModel {
             noteTag: { [weak realtime] in realtime?.noteTimelineTag(thread: $0, tag: $1) },
             cached: { await cache.timeline(thread: $0) },
             save: { await cache.save(timeline: $0, thread: $1) }
-        ))
+        ), hasWarmCopy: warmer?.holds(thread) == true)
         timeline = store
         interactions = InteractionStore(threadId: thread.id, started: started, source: .init(
             load: { try await api.interactions(thread: $0) },
@@ -883,7 +905,9 @@ final class AppModel {
                 markRead(thread)
             }
             isListOutdated = false
+            if isActive { warmer?.warm(next) }
             await push.clear(Set(next.filter { !$0.isUnread }.map(\.id)), deliveredBefore: asked)
+            loadAgentLogos(api)
             await cache.save(threads: next)
             // Список, который запросили до создания проекта, о нём не знает.
             if let projects = await nextProjects, added == addedProjects, projects != self.projects {
@@ -904,13 +928,39 @@ final class AppModel {
         folders = next
     }
 
-    private static func logo(_ icon: String) -> UIImage? { ProjectFolders.picture(icon).flatMap(UIImage.init(data:)) }
+    private static func logo(_ icon: String) -> UIImage? { ProjectFolders.picture(icon).flatMap(IconPicture.image) }
+
+    /// Сохранённые с прошлого раза логотипы тоже перечитываем: их могли сменить.
+    private func loadAgentLogos(_ api: BBAPI) {
+        let new = Set(threads.compactMap(\.providerId)).subtracting(askedLogos).filter { UIImage(named: "provider-" + $0) == nil }
+        guard !new.isEmpty, logosLoad == nil else { return }
+        askedLogos.formUnion(new)
+        logosLoad = Task { [weak self] in
+            let loaded = try? await api.agentLogos(new)
+            guard !Task.isCancelled, let self else { return }
+            logosLoad = nil
+            guard let loaded else {
+                askedLogos.subtract(new)
+                return
+            }
+            show(loaded)
+            await cache.save(agentLogos: agentLogos.values.map { $0.logo })
+        }
+    }
+
+    private func show(_ next: [AgentLogo]) {
+        for logo in next where agentLogos[logo.id]?.logo != logo {
+            if let image = IconPicture.image(logo.data) { agentLogos[logo.id] = (image, logo) }
+        }
+    }
 
     private func loadCachedList() async {
         let projects = await cache.projects(), folders = await cache.folders(), cached = await cache.threads()
+        let savedLogos = await cache.agentLogos()
         guard !Task.isCancelled else { return }
         if self.projects.isEmpty, let projects { self.projects = projects }
         if self.folders == nil, let folders { show(folders) }
+        show(savedLogos.filter { agentLogos[$0.id] == nil })
         guard !hasLoadedList, let cached else { return }
         threads = cached
         listUpdatedAt = await cache.threadsDate()

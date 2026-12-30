@@ -39,7 +39,7 @@ struct Composer: View {
     /// Палец ушёл с «плюса»: если отпустить его мимо снимков, ряд закроется.
     @State private var hasLeftPlus = false
     /// Буфер спрашиваем при открытии меню, а не на каждую букву.
-    @State private var canPaste = false
+    @State private var pasteTitle: String?
     @Environment(\.isCovered) private var isCovered
     @State private var width: CGFloat = 0
     /// Поле уже раскрыто под текст.
@@ -286,6 +286,7 @@ struct Composer: View {
                 .foregroundStyle(BBColor.text)
                 .focused(isFocused)
                 .disabled(!allowsText)
+                .background { PasteCatcher(isEnabled: allowsFiles) { attach($0) }.accessibilityHidden(true) }
                 .animation(nil, value: form)
                 .accessibilityIdentifier("composer")
             // Подсказка стоит ровно там, где потом окажется текст, поэтому при вставке ничего не сдвигается.
@@ -343,8 +344,8 @@ struct Composer: View {
         var items = [AttachmentMenu.Item(title: "Фото", icon: "glyph-image", action: openPhotos)]
         if UIImagePickerController.isSourceTypeAvailable(.camera) { items.append(.init(title: "Камера", icon: "glyph-camera") { choose(.camera) }) }
         items.append(.init(title: "Файлы", icon: "glyph-file") { choose(.files) })
-        if canPaste {
-            items.append(.init(title: "Вставить картинку", icon: "ui-copy") {
+        if let pasteTitle {
+            items.append(.init(title: pasteTitle, icon: "ui-copy") {
                 stage.close()
                 paste()
             })
@@ -353,7 +354,9 @@ struct Composer: View {
     }
 
     private func openMenu() {
-        canPaste = UIPasteboard.general.hasImages
+        // Сами данные не трогаем: на них система спросила бы разрешение.
+        let types = (UIPasteboard.general.types(forItemSet: nil) ?? []).compactMap { PastedFile.type(in: $0) }
+        pasteTitle = types.isEmpty ? nil : types.allSatisfy { UTType($0)?.conforms(to: .image) == true } ? "Вставить картинку" : "Вставить файл"
         stage.show(.menu)
     }
 
@@ -458,7 +461,7 @@ struct Composer: View {
     }
 
     private func paste() {
-        attach((UIPasteboard.general.images ?? []).map(Self.picture))
+        attach(UIPasteboard.general.itemProviders.compactMap(PastedFile.pending))
     }
 
     // MARK: Кнопки
@@ -486,7 +489,7 @@ struct Composer: View {
                     sendButton
                 }
             } else if hasContent {
-                circle("ui-up", title: pending.allSatisfy(\.isImage) ? "Фото готовится" : "Файл готовится", action: {}).opacity(0.35).disabled(true)
+                circle("ui-up", title: "Вложение готовится", action: {}).opacity(0.35).disabled(true)
             } else if isWorking {
                 circle("ui-stop", title: "Остановить", action: stop)
             }

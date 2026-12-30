@@ -80,9 +80,9 @@ struct PushCardTests {
     }
 
     @Test(arguments: [String(repeating: "a", count: 600), Array(repeating: "ls", count: 20).joined(separator: "\n")])
-    func neverAsksToAllowWhatIsNotShown(_ text: String) throws {
+    func longCommandCanBeAllowedButSaysItIsCut(_ text: String) throws {
         let card = PushCard(try interaction(command(text)))
-        #expect(card.buttons == [.deny])
+        #expect(card.buttons == [.allow, .deny])
         #expect(card.body.contains("Здесь не всё"))
     }
 
@@ -123,11 +123,11 @@ struct PushCardTests {
         #expect(card.buttons.isEmpty)
     }
 
-    @Test(arguments: [0, 2]) func neverAsksToAllowHiddenParameters(_ hidden: Int) throws {
+    @Test(arguments: [0, 2]) func hiddenParametersCanBeAllowedButAreMentioned(_ hidden: Int) throws {
         let card = PushCard(try interaction(["kind": "provider-codex/mcp-elicitation", "title": "sheets", "data": [
             "kind": "tool_approval", "serverName": "sheets", "message": "Записать?", "toolName": "append_rows", "omittedParamCount": .int(hidden),
         ]]))
-        #expect(card.buttons == (hidden == 0 ? [.allow, .deny] : [.deny]))
+        #expect(card.buttons == [.allow, .deny])
         #expect(card.body.contains("Здесь не всё") == (hidden > 0))
     }
 }
@@ -276,7 +276,8 @@ struct PushAvatarTests {
 
     @Test func drawsEveryKind() throws {
         let logo = try #require(picture { $0.fill(CGRect(x: 0, y: 0, width: 64, height: 64)) }.pngData())
-        for art in [PushAvatar.Art.logo(logo), .glyph("plane", color: nil), .glyph("нет такой", color: "blue")] {
+        let svg = Data(#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="M2 2h20v20z"/></svg>"#.utf8)
+        for art in [PushAvatar.Art.logo(logo), .logo(svg), .glyph("plane", color: nil), .glyph("нет такой", color: "blue")] {
             #expect(UIImage(data: try #require(PushAvatar.draw(art)))?.size.width == 120)
         }
         #expect(PushAvatar.draw(.logo(Data([1]))) == nil)
