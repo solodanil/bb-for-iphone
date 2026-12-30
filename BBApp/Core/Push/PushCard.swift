@@ -30,7 +30,7 @@ nonisolated struct PushCard: Hashable, Sendable {
     static let answer = PushButton.reply(title: "Ответить")
     /// Больше вариантов вместе со своим ответом в уведомление не поместится.
     static let optionLimit = 3
-    /// Дальше текст пришлось бы обрезать, а согласие на невидимое не спрашиваем.
+    /// Длиннее уведомление обрезаем. Разрешить команду можно и тогда: так решил владелец, целиком она в треде.
     static let lengthLimit = 500, lineLimit = 12
 
     var subtitle: String?
@@ -44,7 +44,7 @@ nonisolated struct PushCard: Hashable, Sendable {
             let text = ([approval.command].compactMap(\.self) + approval.details).joined(separator: "\n")
             let isShort = Self.fits(text), isWhole = isShort && !approval.isPartial
             body = isWhole ? text : (isShort ? text : Self.cut(text)) + "\n\nЗдесь не всё. Откройте тред, чтобы прочитать целиком"
-            buttons = approval.decisions.contains(.once) && isWhole ? [.allow] : []
+            buttons = approval.decisions.contains(.once) ? [.allow] : []
             if approval.decisions.contains(.deny) { buttons.append(.deny) }
         case .questions(let context, let questions):
             guard questions.count == 1, let question = questions.first else {
