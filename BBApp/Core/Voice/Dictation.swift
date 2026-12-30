@@ -25,7 +25,11 @@ final class Dictation {
 
     @ObservationIgnored private let folder: URL
     @ObservationIgnored private let transcribe: (URL) async throws -> String
+    /// Забирает текст, когда поля на экране нет. Возвращает `false`, если такое поле умеет наполнить только его экран.
+    @ObservationIgnored private let deliver: (String, Result) async -> Bool
     @ObservationIgnored private let report: (String) -> Void
+    /// Поля на экране. Считаем, а не помним: новый экран появляется раньше, чем исчезает старый с тем же полем.
+    @ObservationIgnored private var fields: [String: Int] = [:]
     @ObservationIgnored private var recorder: AVAudioRecorder?
     @ObservationIgnored private var activeKey: String?
     @ObservationIgnored private var metering: Task<Void, Never>?
@@ -34,9 +38,11 @@ final class Dictation {
     static let barCount = 27
 
     init(folder: URL = URL.applicationSupportDirectory.appending(path: "Dictation", directoryHint: .isDirectory),
-         transcribe: @escaping (URL) async throws -> String, report: @escaping (String) -> Void) {
+         transcribe: @escaping (URL) async throws -> String,
+         deliver: @escaping (String, Result) async -> Bool = { _, _ in false }, report: @escaping (String) -> Void) {
         self.folder = folder
         self.transcribe = transcribe
+        self.deliver = deliver
         self.report = report
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
             states[file.deletingPathExtension().lastPathComponent] = .failed("Запись ещё не распознана")
@@ -99,8 +105,26 @@ final class Dictation {
         try? FileManager.default.removeItem(at: file(key))
     }
 
-    /// Поле ввода забрало текст.
-    func take(_ key: String) -> Result? { results.removeValue(forKey: key) }
+    /// Поле ввода забрало текст: запись больше не нужна.
+    func take(_ key: String) -> Result? {
+        guard let result = results.removeValue(forKey: key) else { return nil }
+        // В это поле могли уже начать диктовать снова.
+        if states[key] == nil { discard(key) }
+        return result
+    }
+
+    func fieldAppeared(_ key: String) { fields[key, default: 0] += 1 }
+
+    func fieldDisappeared(_ key: String) {
+        fields[key, default: 1] -= 1
+        if fields[key] == 0 { fields[key] = nil }
+        Task {
+            // Поле ушло с экрана, не успев забрать текст.
+            guard fields[key] == nil, states[key] == nil, let result = results.removeValue(forKey: key) else { return }
+            states[key] = .transcribing
+            await hand(result, to: key)
+        }
+    }
 
     /// Микрофон забирают: звонок, уход в фон или запись в другом треде.
     func interrupt() { if let activeKey { finish(activeKey, sends: false) } }
@@ -127,8 +151,7 @@ final class Dictation {
                     states[key] = .failed("Не слышно слов")
                     return
                 }
-                results[key] = Result(text: text, sends: sends)
-                discard(key)
+                await hand(Result(text: text, sends: sends), to: key)
             } catch {
                 guard states[key] == .transcribing else { return }
                 let error = error as? APIError ?? .invalidResponse
@@ -136,6 +159,17 @@ final class Dictation {
                 states[key] = .failed(error.message)
             }
         }
+    }
+
+    /// Запись лежит на диске, пока текст не окажется в поле, в сохранённом черновике или в очереди отправки.
+    private func hand(_ result: Result, to key: String) async {
+        if fields[key] == nil, await deliver(key, result) {
+            if states[key] == .transcribing { discard(key) }
+            return
+        }
+        guard states[key] == .transcribing else { return }
+        results[key] = result
+        states[key] = nil
     }
 
     private func measure() {
@@ -159,4 +193,29 @@ final class Dictation {
     }
 
     private func file(_ key: String) -> URL { folder.appending(path: key + ".m4a") }
+}
+
+/// Куда идёт надиктованное, когда поля уже нет на экране.
+struct DictationTarget {
+    /// Ключ черновика.
+    let draft: String
+    /// Тред, в который можно отправить и без экрана.
+    let thread: String?
+
+    init?(field key: String) {
+        if key.hasPrefix("thr_") {
+            // Правку закрыли вместе с экраном. Новым сообщением она уйти не должна, поэтому остаётся черновиком треда.
+            let isEdit = key.hasSuffix(Self.editSuffix)
+            draft = isEdit ? String(key.dropLast(Self.editSuffix.count)) : key
+            thread = isEdit ? nil : key
+        } else if key == AppModel.newThreadDraft || key == WidgetsView.draft {
+            // Новый тред сам не создаётся: проект и модель выбирают на экране.
+            draft = key
+            thread = nil
+        } else {
+            return nil
+        }
+    }
+
+    static let editSuffix = "-edit"
 }
