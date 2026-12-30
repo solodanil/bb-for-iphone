@@ -272,6 +272,22 @@ struct CodeInkTests {
     }
 }
 
+@MainActor struct CardDeskTests {
+    @Test func onlyLastTouchedCardsStayAwayFromTheScreen() {
+        let desk = CardDesk()
+        let pages = (0...CardDesk.touchedLimit).map { index in
+            CardPage(key: "\(index)", thread: "t", message: "m", look: .init(isDark: false, scale: 1), service: CardService { throw APIError.signedOut }, desk: desk) {
+                .fence(language: "ui", code: "", index: index, status: .closed)
+            }
+        }
+        #expect(!pages.contains(where: \.isTouched))
+        for page in pages.dropLast() { desk.touch(page) }
+        desk.touch(pages[0])
+        desk.touch(pages[CardDesk.touchedLimit])
+        #expect(pages.map(\.isTouched) == [true, false, true, true, true], "первой касались снова, поэтому уходит вторая")
+    }
+}
+
 struct CardHeightTests {
     /// Что показано после каждого сообщения страницы и ждём ли ещё.
     private func shown(_ height: inout CardHeight, _ reports: [CGFloat]) -> [CGFloat?] {

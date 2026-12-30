@@ -11,6 +11,18 @@ final class CardDesk {
     @ObservationIgnored var send: (String) -> Void = { _ in }
     @ObservationIgnored var open: (ChatLink) -> Void = { _ in }
     @ObservationIgnored private let pages = NSHashTable<CardPage>.weakObjects()
+    /// Карточки, которых касались, последняя в конце.
+    @ObservationIgnored private var touched: [Touched] = []
+    /// Страница занимает десятки мегабайт, поэтому вдали от экрана живут только несколько последних.
+    static let touchedLimit = 4
+
+    private struct Touched { weak var page: CardPage? }
+
+    func touch(_ page: CardPage) {
+        touched = touched.filter { $0.page != nil && $0.page !== page } + [Touched(page: page)]
+        page.isTouched = true
+        if touched.count > Self.touchedLimit { touched.removeFirst().page?.isTouched = false }
+    }
 
     func add(_ page: CardPage) { pages.add(page) }
 
@@ -43,6 +55,8 @@ final class CardPage: NSObject {
     /// Внутри карточки открылось окно, ему нужен весь экран.
     private(set) var isExpanded = false
     private(set) var problem: String?
+    /// В карточке что-то нажали или ввели: закрыть страницу значило бы это потерять.
+    fileprivate(set) var isTouched = false
     /// Схема, которую открыли на весь экран.
     var diagram: Diagram?
 
@@ -80,6 +94,11 @@ final class CardPage: NSObject {
         web.allowsLinkPreview = false
         web.navigationDelegate = self
         web.uiDelegate = self
+        // Касания внутри страницы агента самой карточке не видны, поэтому за ними следит приложение.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(touch))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        web.addGestureRecognizer(tap)
         #if DEBUG
         web.isInspectable = true
         #endif
@@ -125,6 +144,12 @@ final class CardPage: NSObject {
         }
     }
 
+    @objc private func touch() {
+        // В схему ничего не введёшь.
+        if case .fence("mermaid", _, _, _) = block() { return }
+        desk.touch(self)
+    }
+
     private func fail(_ message: String) { problem = message }
 
     fileprivate func receive(_ type: String, _ body: [String: Any]) async throws -> Any? {
@@ -144,6 +169,7 @@ final class CardPage: NSObject {
         case "draft":
             guard let text = body["text"] as? String else { break }
             desk.write(text)
+        case "input": touch()
         case "focus": desk.focus()
         case "send": if let text = body["text"] as? String { desk.send(text) }
         case "copy": UIPasteboard.general.string = body["text"] as? String
@@ -220,6 +246,10 @@ final class CardPage: NSObject {
     }
 }
 
+extension CardPage: UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
 extension CardPage: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url else { return .cancel }
@@ -247,6 +277,7 @@ extension CardPage: WKNavigationDelegate, WKUIDelegate {
     /// Система забрала память у страницы: рисуем её заново, выбранное карточка помнит сама.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         isExpanded = false
+        isTouched = false
         load()
     }
 }

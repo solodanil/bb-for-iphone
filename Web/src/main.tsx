@@ -188,6 +188,9 @@ createRoot(root).render(
   </Boundary>,
 );
 
+// Ползунок двигают без касания, которое увидело бы приложение.
+document.addEventListener("input", () => tell("input"), { capture: true });
+
 let height = 0;
 new ResizeObserver(() => {
   const next = Math.ceil(root.getBoundingClientRect().height);
