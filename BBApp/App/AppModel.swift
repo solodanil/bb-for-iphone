@@ -29,10 +29,8 @@ final class AppModel {
     private(set) var interactions: InteractionStore?
     /// Подсказка ответа в открытом треде.
     private(set) var suggestions: SuggestionStore?
-    /// Файлы, которые прикрепили, но ещё не отправили.
-    private(set) var draftAttachments: [String: [Attachment]] = [:]
-    /// Выбранные снимки, файлы которых ещё готовятся.
-    private(set) var pendingPhotos: [String: [PendingPhoto]] = [:]
+    /// Текст и вложения, которые ещё не отправили.
+    private(set) var drafts: Drafts!
     private(set) var isCreating = false
     /// Выбор модели под кнопкой «Отправить».
     private(set) var models: ModelStore!
@@ -58,10 +56,11 @@ final class AppModel {
     /// Когда приложение ушло в фон. С запуска тоже считаем: iOS могла поднять его в фоне ради тихого пуша.
     @ObservationIgnored private var sleptAt: Date? = .now
     @ObservationIgnored private var cachedList: Task<Void, Never>?
-    @ObservationIgnored private var drafts: [String: String] = [:]
-    /// Растёт, когда в черновики вернулся неотправленный ответ: открытый чат перечитывает поле ввода.
-    private(set) var returnedReplies = 0
-    @ObservationIgnored private var draftSaving: Task<Void, Never>?
+    /// Дочитывает очередь и черновики, если с первого раза не вышло.
+    @ObservationIgnored private var restoring: Task<Void, Never>?
+    @ObservationIgnored private var isRestored = false
+    /// Растёт, когда человек уходит на другой экран: созданный тред откроется, только если он остался на месте.
+    @ObservationIgnored private(set) var place = 0
     @ObservationIgnored private var lostCreation: (project: String, text: String, at: Date, known: Set<String>)?
     @ObservationIgnored private var addedProjects = 0
     static let newThreadDraft = "new"
@@ -72,10 +71,11 @@ final class AppModel {
         self.sessions = sessions
         self.push = push
         self.cache = cache
+        drafts = Drafts(save: { await cache.save(drafts: $0) }, report: { [weak self] in self?.actionError = $0 })
         dictation = Dictation(transcribe: { [weak self] file in
             guard let self else { throw APIError.signedOut }
             return try await requireAPI().transcribe(file)
-        }, report: { [weak self] in self?.actionError = $0 })
+        }, deliver: { [weak self] in await self?.deliver($1, from: $0) ?? false }, report: { [weak self] in self?.actionError = $0 })
         pages = PagesModel { [weak self] in
             guard let self else { throw APIError.signedOut }
             return try requireAPI()
@@ -123,7 +123,7 @@ final class AppModel {
                 }
                 refreshList()
             },
-            stayAwake: { BackgroundTime.begin(expired: $0) },
+            stayAwake: { BackgroundTime.begin("Ответ с дома", expired: $0) },
             report: { [weak self] in self?.actionError = $0 }
         ))
         errands = ErrandBook(stored: UserDefaults.standard.string(forKey: Self.errandsKey))
@@ -140,8 +140,9 @@ final class AppModel {
             queueChanged: { [weak self] thread, message in
                 if let message, let queue = self?.queue, queue.threadId == thread { queue.add(message) }
                 self?.refreshQueue(thread)
-            }
-        ))
+            },
+            stayAwake: { BackgroundTime.begin("Отправка сообщения") {} }
+        ), waitsForRestore: true)
         accessChanged()
     }
 
@@ -190,15 +191,37 @@ final class AppModel {
             realtime.start()
             Task { await push.refresh() }
         }
-        let cachedList = Task { await loadCachedList() }
+        self.cachedList?.cancel()
+        let cachedList = Task {
+            await ProtectedData.wait()
+            await restoreUnsent()
+            await loadCachedList()
+        }
         self.cachedList = cachedList
-        Task {
+        restoring?.cancel()
+        restoring = Task {
             await cachedList.value
-            outbox.restore(await cache.outbox())
-            let used = outbox.messages.flatMap(\.attachments) + draftAttachments.values.flatMap(\.self)
-            await AttachmentFiles.removeAll(except: Set(used.map(\.id)))
+            while !isRestored, !Task.isCancelled {
+                // Телефон успели снова заблокировать.
+                try? await Task.sleep(for: .seconds(1))
+                await ProtectedData.wait()
+                await restoreUnsent()
+            }
         }
         refreshList()
+    }
+
+    /// Очередь и черновики прошлого запуска. Пока они не прочитаны, на диск вместо них ничего не ложится, и файлы вложений не убираются.
+    private func restoreUnsent() async {
+        guard !isRestored, let saved = try? await cache.unsent(), !isRestored, !Task.isCancelled else { return }
+        isRestored = true
+        drafts.restore(saved.drafts)
+        outbox.restore(saved.outbox)
+        takeUnsentReplies()
+        let files = outbox.messages.flatMap(\.attachments) + drafts.files.values.flatMap(\.self)
+        let pending = drafts.pending.values.flatMap(\.self).map(\.id)
+        let used = Set(files.map(\.id)).union(pending)
+        Task { await AttachmentFiles.removeAll(except: used) }
     }
 
     /// Виджеты и уведомления ходят в bb сами, без приложения.
@@ -232,7 +255,7 @@ final class AppModel {
             realtime?.suspend()
             timeline?.flush()
             timeline?.markStale()
-            saveDrafts()
+            drafts.store()
             // Пока приложение было открыто, могли ответить агенту, а виджеты этого не видели.
             [WidgetKind.waiting, WidgetKind.limits].forEach(WidgetCenter.shared.reloadTimelines)
         default:
@@ -251,11 +274,12 @@ final class AppModel {
     func signOut() {
         sessions.signOut()
         accessChanged()
+        cachedList?.cancel()
+        restoring?.cancel()
+        isRestored = false
         outbox.stop()
         dictation.clear()
-        AttachmentFiles.remove(draftAttachments.values.flatMap(\.self))
-        draftAttachments = [:]
-        pendingPhotos = [:]
+        drafts.clear()
         RemoteFiles.clear()
         pages.clear()
         cards.clear()
@@ -268,7 +292,6 @@ final class AppModel {
         projects = []
         folders = nil
         logos = [:]
-        drafts = [:]
         homeQuestions.clear()
         errands = ErrandBook()
         UserDefaults.standard.removeObject(forKey: Self.errandsKey)
@@ -296,6 +319,7 @@ final class AppModel {
 
     func chatVisibilityChanged(_ isVisible: Bool) {
         isChatVisible = isVisible
+        if !isVisible { place += 1 }
         guard isVisible, let thread = openThread, thread.isUnread else { return }
         enter(thread)
         markRead(thread)
@@ -310,6 +334,7 @@ final class AppModel {
     func open(_ thread: ThreadSummary, message: Int? = nil) {
         // Ответ с дома ещё можно было отменить: дальше человек решает уже в треде.
         let started = homeQuestions.undo(thread.id)
+        place += 1
         enter(thread, message: message)
         guard timeline?.threadId != thread.id else { return markRead(thread) }
         timeline?.close()
@@ -395,6 +420,7 @@ final class AppModel {
     }
 
     func closeThread() {
+        place += 1
         timeline?.close()
         timeline = nil
         interactions = nil
@@ -406,42 +432,76 @@ final class AppModel {
 
     // MARK: Отправка
 
-    func draft(for key: String) -> String { drafts[key] ?? "" }
+    func draft(for key: String) -> String { drafts.text(for: key) }
+    func setDraft(_ text: String, for key: String) { drafts.set(text, for: key) }
 
-    func setDraft(_ text: String, for key: String) {
-        guard text != draft(for: key) else { return }
-        drafts[key] = text.isEmpty ? nil : text
-        guard draftSaving == nil else { return }
-        draftSaving = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1))
-            self?.saveDrafts()
-        }
-    }
-
-    private func saveDrafts() {
-        draftSaving?.cancel()
-        draftSaving = nil
-        let drafts = drafts
-        Task { await cache.save(drafts: drafts) }
-    }
-
+    /// Отправляет набранное в поле открытого треда вместе с вложениями.
     func send(_ text: String, steers: Bool = false) {
         guard let timeline else { return }
-        // Пока агент работает или ждёт ответа, сервер ставит обычное сообщение в очередь.
-        let isBusy = openThread?.activity == .working || openThread?.activity == .waiting
-        outbox.send(text, attachments: draftAttachments.removeValue(forKey: timeline.threadId) ?? [], steers: steers,
-                    expectsQueue: isBusy && !steers, pick: steers ? nil : models.pick(forThread: timeline.threadId), to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
-        setDraft("", for: timeline.threadId)
+        let id = timeline.threadId, files = drafts.files[id] ?? []
+        post(text, files, steers: steers, to: id, afterSequence: timeline.window?.maxSeq ?? 0)
+        // Поправка к отклонённому уходит с задержкой: в пустом поле за это время могли начать новое сообщение.
+        if !steers { drafts.set("", for: id) }
+        drafts.forget(files, in: id)
     }
 
+    /// Ответ из карточки. Черновик и вложения в поле к нему не относятся и остаются на месте.
+    func sendFromCard(_ text: String) {
+        guard let timeline else { return }
+        post(text, to: timeline.threadId, afterSequence: timeline.window?.maxSeq ?? 0)
+    }
+
+    @discardableResult
+    private func post(_ text: String, _ files: [Attachment] = [], steers: Bool = false, to id: String, afterSequence: Int) -> Task<Void, Never> {
+        // Пока агент работает или ждёт ответа, сервер ставит обычное сообщение в очередь.
+        let activity = known(id)?.activity
+        return outbox.send(text, attachments: files, steers: steers, expectsQueue: !steers && (activity == .working || activity == .waiting),
+                           pick: steers ? nil : models.pick(forThread: id), to: id, afterSequence: afterSequence)
+    }
+
+    /// Тред из списка или открытый мимо него.
+    private func known(_ id: String) -> ThreadSummary? { threads.first { $0.id == id } ?? (openedOutsideList?.id == id ? openedOutsideList : nil) }
+
+    func fieldAppeared(_ key: String) {
+        dictation.fieldAppeared(key)
+        // Текст, который не вышло ни сохранить, ни отправить без экрана.
+        if let target = DictationTarget(field: key), let result = dictation.take(key) { drafts.add(result.text, separator: " ", to: target.draft) }
+    }
+
+    /// Экран закрыли раньше, чем запись стала текстом. Возвращается, когда текст уже на диске.
+    private func deliver(_ result: Dictation.Result, from field: String) async -> Bool {
+        guard let target = DictationTarget(field: field) else { return false }
+        // На заблокированном телефоне текст не сохранить, а запись на нём лежит надёжно.
+        await ProtectedData.wait()
+        await cachedList?.value
+        guard isRestored else { return false }
+        // На вопрос агента отвечают в самом треде: обычным сообщением ответ до него не дойдёт.
+        if result.sends, let id = target.thread, known(id)?.activity != .waiting, !drafts.isPreparing(id) {
+            let seen = await cache.timeline(thread: id)?.maxSeq ?? 0
+            guard isRestored else { return false }
+            // Как и кнопка в поле: уходит вместе с набранным раньше и вложениями.
+            drafts.add(result.text, separator: " ", to: id)
+            let text = drafts.text(for: id), files = drafts.files[id] ?? []
+            let saving = post(text, files, to: id, afterSequence: seen)
+            drafts.sent(text, files, from: id)
+            await saving.value
+        } else {
+            drafts.add(result.text, separator: " ", to: target.draft)
+            await drafts.store().value
+        }
+        return true
+    }
+
+    /// Открывать созданный тред или нет, решает экран: человек мог уже уйти.
     /// Новый тред сервер по ключу не узнаёт, поэтому после обрыва сначала ищем, не создался ли он.
     func createThread(_ text: String) async -> ThreadSummary? {
         guard let api, !isCreating else { return nil }
         isCreating = true
         defer { isCreating = false }
+        let files = Set((drafts.files[Self.newThreadDraft] ?? []).map(\.id))
         let project = await newThreadProject.settled(for: text)
         do {
-            let attachments = try await uploadDrafts(to: project)
+            let attachments = try await uploadDrafts(files, to: project)
             let pick = try await models.pick(forProject: project)
             var created: ThreadSummary?
             if let lost = lostCreation, lost.project == project, lost.text == text {
@@ -457,9 +517,9 @@ final class AppModel {
             newThreadProject.sent()
             errands.send(text, from: pages.brief(at: .now)?.errands ?? [], day: Ru.key(.now))
             saveErrands()
-            setDraft("", for: Self.newThreadDraft)
-            AttachmentFiles.remove(draftAttachments.removeValue(forKey: Self.newThreadDraft) ?? [])
-            open(thread)
+            // Пока тред создавался, в поле могли дописать: стираем только ушедшее.
+            drafts.sent(text, attachments, from: Self.newThreadDraft)
+            AttachmentFiles.remove(attachments)
             refreshList()
             return thread
         } catch {
@@ -500,60 +560,18 @@ final class AppModel {
 
     // MARK: Файлы
 
-    /// Фото и файлы готовятся по очереди, поле ввода в это время свободно.
-    func attach(to key: String, _ prepare: [() async throws -> Attachment]) {
-        Task {
-            for step in prepare {
-                do { draftAttachments[key, default: []].append(try await step()) } catch AttachmentFiles.Failure.tooLarge {
-                    actionError = "Файл больше 35 МБ, bb такой не примет"
-                } catch {
-                    actionError = "Не удалось прочитать файл"
-                }
-            }
+    /// Грузит то, что было в поле при отправке: прикреплённое позже уйдёт со следующим сообщением.
+    private func uploadDrafts(_ ids: Set<String>, to project: String) async throws -> [Attachment] {
+        let key = Self.newThreadDraft
+        for draft in drafts.files[key] ?? [] where ids.contains(draft.id) && draft.uploaded?["sourceProjectId"]?.string != project {
+            drafts.uploaded(draft.id, try await upload(draft, project: project), in: key)
         }
-    }
-
-    /// Снимки видны в поле сразу, а файлы догоняют: из iCloud они могут ехать долго.
-    func attach(_ photos: [PendingPhoto], to key: String) {
-        pendingPhotos[key, default: []] += photos
-        Task {
-            for photo in photos {
-                do {
-                    let attachment = try await AttachmentFiles.addImage(try await photo.load(), id: photo.id)
-                    // Пока файл готовился, снимок могли убрать.
-                    if dropPending(photo.id, from: key) { draftAttachments[key, default: []].append(attachment) } else { AttachmentFiles.remove([attachment]) }
-                } catch {
-                    if dropPending(photo.id, from: key) { actionError = "Не удалось загрузить фото" }
-                }
-            }
-        }
-    }
-
-    @discardableResult func dropPending(_ id: String, from key: String) -> Bool {
-        guard let index = pendingPhotos[key]?.firstIndex(where: { $0.id == id }) else { return false }
-        pendingPhotos[key]?.remove(at: index)
-        return true
-    }
-
-    func hasFiles(in key: String) -> Bool { draftAttachments[key]?.isEmpty == false || pendingPhotos[key]?.isEmpty == false }
-
-    func detach(_ attachment: Attachment, from key: String) {
-        draftAttachments[key]?.removeAll { $0.id == attachment.id }
-        AttachmentFiles.remove([attachment])
-    }
-
-    private func uploadDrafts(to project: String) async throws -> [Attachment] {
-        for draft in draftAttachments[Self.newThreadDraft] ?? [] where draft.uploaded?["sourceProjectId"]?.string != project {
-            let uploaded = try await upload(draft, project: project)
-            guard let index = draftAttachments[Self.newThreadDraft]?.firstIndex(where: { $0.id == draft.id }) else { continue }
-            draftAttachments[Self.newThreadDraft]?[index].uploaded = uploaded
-        }
-        return draftAttachments[Self.newThreadDraft] ?? []
+        return (drafts.files[key] ?? []).filter { ids.contains($0.id) }
     }
 
     private func upload(_ attachment: Attachment, thread id: String) async throws -> JSONValue {
         // Список после запуска мог ещё не загрузиться: подождём его, а не потеряем сообщение.
-        guard let thread = threads.first(where: { $0.id == id }) ?? (openedOutsideList?.id == id ? openedOutsideList : nil) else {
+        guard let thread = known(id) else {
             throw hasLoadedList ? APIError.http(status: 404, code: "thread_not_found") : .network
         }
         return try await upload(attachment, project: thread.projectId ?? Self.personalProject)
@@ -607,7 +625,10 @@ final class AppModel {
         let api = try requireAPI()
         if try await api.queue(thread: message.threadId).contains(where: { $0.text == message.queueText }) { return true }
         let window = try await api.timeline(thread: message.threadId)
-        return (window.rows + window.pendingSteers).contains { $0.sourceSeqEnd > message.afterSequence && $0.userText == message.text }
+        return (window.rows + window.pendingSteers).contains { row in
+            // Отправленное из закрытого чата знает ленту только по копии с диска: такое же давнее сообщение не наше.
+            row.sourceSeqEnd > message.afterSequence && row.userText == message.text && row.moment.map { $0 > message.createdAt.addingTimeInterval(-60) } ?? true
+        }
     }
 
     // MARK: Очередь
@@ -887,11 +908,9 @@ final class AppModel {
 
     private func loadCachedList() async {
         let projects = await cache.projects(), folders = await cache.folders(), cached = await cache.threads()
-        let saved = await cache.drafts()
-        drafts.merge(saved) { current, _ in current }
+        guard !Task.isCancelled else { return }
         if self.projects.isEmpty, let projects { self.projects = projects }
         if self.folders == nil, let folders { show(folders) }
-        takeUnsentReplies()
         guard !hasLoadedList, let cached else { return }
         threads = cached
         listUpdatedAt = await cache.threadsDate()
@@ -899,9 +918,9 @@ final class AppModel {
 
     /// Набранное в уведомлении не ушло: возвращаем его в поле ввода, рядом с тем, что там уже было.
     func takeUnsentReplies() {
-        guard isActive, !push.unsent.isEmpty else { return }
-        returnedReplies += 1
-        for (thread, text) in push.takeUnsent() { setDraft([draft(for: thread), text].filter { !$0.isEmpty }.joined(separator: "\n"), for: thread) }
+        guard isActive, isRestored, !push.unsent.isEmpty else { return }
+        for (thread, text) in push.takeUnsent() { drafts.add(text, separator: "\n", to: thread) }
+        drafts.store()
     }
 
     private func connected() {
@@ -937,9 +956,9 @@ private final class BackgroundTime {
     private var id = UIBackgroundTaskIdentifier.invalid
 
     /// Возвращает, чем закончить. `expired` вызывается, если система отнимает время раньше.
-    static func begin(expired: @escaping () -> Void) -> () -> Void {
+    static func begin(_ name: String, expired: @escaping () -> Void) -> () -> Void {
         let time = BackgroundTime()
-        time.id = UIApplication.shared.beginBackgroundTask(withName: "Ответ с дома") {
+        time.id = UIApplication.shared.beginBackgroundTask(withName: name) {
             expired()
             time.end()
         }

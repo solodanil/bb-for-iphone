@@ -30,13 +30,15 @@ struct FileTile: View {
 
 /// Вложение, которое ещё лежит на телефоне.
 struct LocalAttachmentTile: View {
-    /// Пусто, пока файл готовится: виден только `preview`.
+    /// Пусто, пока файл готовится: виден только `pending`.
     let attachment: Attachment?
-    var preview: UIImage?
+    var pending: PendingFile?
     @State private var image: UIImage?
 
+    private var preview: UIImage? { pending?.preview }
+
     var body: some View {
-        if attachment?.isImage != false {
+        if attachment?.isImage ?? pending?.isImage ?? true {
             BBColor.bubble
                 .overlay { if let image = image ?? preview { Image(uiImage: image).resizable().scaledToFill() } }
                 .frame(width: 84, height: 84)
@@ -48,8 +50,8 @@ struct LocalAttachmentTile: View {
                     image = UIImage(cgImage: ready)
                 }
                 .accessibilityLabel("Фото")
-        } else if let attachment {
-            FileTile(name: attachment.name, size: attachment.size)
+        } else {
+            FileTile(name: attachment?.name ?? pending?.name ?? "", size: attachment?.size)
         }
     }
 }

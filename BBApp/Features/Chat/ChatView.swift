@@ -229,16 +229,17 @@ struct ChatView: View {
             text = model.draft(for: store.threadId)
             desk.write = { if editing == nil { text = $0 } }
             desk.focus = { isFocused = true }
-            desk.send = { model.send($0) }
+            desk.send = { model.sendFromCard($0) }
             desk.open = { opener.open($0, model, routes) }
         }
-        .onChange(of: text, initial: true) {
+        // Не initial: пустое поле стёрло бы черновик раньше, чем onAppear его прочитает.
+        .onChange(of: text) {
             // Во время правки в поле чужой текст: ни черновику, ни карточкам он не нужен.
             guard editing == nil else { return }
             model.setDraft(text, for: store.threadId)
             desk.draftChanged(text)
         }
-        .onChange(of: model.returnedReplies) {
+        .onChange(of: model.drafts.revision) {
             if editing == nil { text = model.draft(for: store.threadId) }
         }
         // Человек ответил, возможно, с компьютера: карточки проверят, не на них ли.
@@ -403,7 +404,7 @@ struct ChatView: View {
     /// Подсказка уместна, только когда ход за человеком и он ещё ничего не начал писать.
     private var canSuggest: Bool {
         text.isEmpty && editing == nil && !isWorking && question == nil && model.queue?.messages.isEmpty != false && model.outbox.messages(in: store.threadId).isEmpty
-            && !model.hasFiles(in: store.threadId)
+            && !model.drafts.hasFiles(in: store.threadId)
     }
 
     private func takeSuggestion() -> Bool {
@@ -502,7 +503,7 @@ struct ChatView: View {
         let isEditing = editing != nil
         let isBusy = isSaving || (question != nil && model.interactions?.isSending == true)
         let queue = model.outbox.queueRows(model.queue?.messages ?? [], with: unseen).filter { $0.message.id != editing?.queuedId }
-        return Composer(key: isEditing ? store.threadId + "-edit" : store.threadId, placeholder: isEditing ? "Сообщение" : hint,
+        return Composer(key: isEditing ? store.threadId + DictationTarget.editSuffix : store.threadId, placeholder: isEditing ? "Сообщение" : hint,
                         text: $text, isFocused: $isFocused, queue: queue, isWorking: isWorking && !isEditing, isSending: isBusy,
                         allowsFiles: !isEditing && !isAnswering && !isBlocked, allowsText: !isSaving && (isEditing || !isBlocked),
                         suggestion: canSuggest ? model.suggestions?.current?.text : nil, takeSuggestion: takeSuggestion, editing: editing,
@@ -573,7 +574,7 @@ struct ChatView: View {
     private func send(_ proxy: ScrollViewProxy) {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let editing { return save(editing, message, proxy) }
-        guard !message.isEmpty || model.draftAttachments[store.threadId]?.isEmpty == false else { return }
+        guard !message.isEmpty || model.drafts.hasFiles(in: store.threadId), !model.drafts.isPreparing(store.threadId) else { return }
         if let question, let interactions = model.interactions { return answer(message, to: question, interactions) }
         raisesQuestion = !isWorking
         desk.submitted()

@@ -49,7 +49,7 @@ nonisolated enum AttachmentFiles {
     }
 
     /// Файл из «Файлов»: картинки проходят тот же путь, что фото, остальное уходит как есть.
-    @concurrent static func addFile(_ url: URL) async throws -> Attachment {
+    @concurrent static func addFile(_ url: URL, id: String = UUID().uuidString) async throws -> Attachment {
         let isScoped = url.startAccessingSecurityScopedResource()
         defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
         let type = UTType(filenameExtension: url.pathExtension)
@@ -57,9 +57,9 @@ nonisolated enum AttachmentFiles {
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { throw Failure.unreadable }
         // GIF и SVG пересжатие испортит.
         if let type, type.conforms(to: .image), type != .gif, type != .svg, let jpeg = jpeg(from: data) {
-            return try store(jpeg, name: url.deletingPathExtension().lastPathComponent + ".jpg", mimeType: "image/jpeg")
+            return try store(jpeg, name: url.deletingPathExtension().lastPathComponent + ".jpg", mimeType: "image/jpeg", id: id)
         }
-        return try store(data, name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "application/octet-stream")
+        return try store(data, name: url.lastPathComponent, mimeType: type?.preferredMIMEType ?? "application/octet-stream", id: id)
     }
 
     static func remove(_ attachments: [Attachment]) {
