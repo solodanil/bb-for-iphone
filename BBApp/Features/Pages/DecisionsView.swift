@@ -2,7 +2,7 @@ import SwiftUI
 
 struct DecisionsView: View {
     @Environment(AppModel.self) private var model
-    /// Раскрыт один вопрос; пока ничего не нажимали, это самый свежий.
+    /// Раскрыт один вопрос; сначала это самый свежий.
     @State private var opened: String?
     let open: (String) -> Void
 
@@ -11,7 +11,7 @@ struct DecisionsView: View {
         PageScroll(isReady: list != nil, error: model.pages.errors[.decisions], reload: { _ in await model.pages.loadDecisions() }) {
             if let list {
                 if list.open.isEmpty { Text("Все вопросы решены").font(.bb(.body)).foregroundStyle(BBColor.secondary) }
-                let current = list.open.contains { $0.id == opened } ? opened : list.open.first?.id
+                let current = list.unfolded(opened)
                 ForEach(list.open) { decision in
                     VStack(alignment: .leading, spacing: 8) {
                         Button { open(decision.threadId) } label: {
@@ -56,6 +56,7 @@ struct DecisionsView: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .pageHeader { PageTitle(text: "Решения") }
+        .onChange(of: list?.open.map(\.id), initial: true) { opened = list?.unfolded(opened) }
         // Агент спросил или забрал вопрос, пока страница открыта.
         .onChange(of: model.waitingThreads.map(\.id)) { Task { await model.pages.loadDecisions() } }
     }

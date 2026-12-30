@@ -195,6 +195,19 @@ struct DecisionTests {
 
     @Test func hintNamesAdvice() throws { #expect(try decision().hint == "2 варианта, советует «Поезд»") }
 
+    @Test func newQuestionDoesNotFoldTheOpenOne() {
+        func list(_ ids: [String]) -> DecisionList {
+            DecisionList(["open": .array(ids.enumerated().map { index, id in
+                ["id": .string(id), "threadId": "t", "createdAt": .int(100 - index), "status": "open", "ask": ["questions": [["question": "Как?", "options": [["label": "Так"]]]]]]
+            })])
+        }
+        let opened = list(["b", "a"]).unfolded(nil)
+        #expect(opened == "b", "сначала самый свежий")
+        #expect(list(["c", "b", "a"]).unfolded(opened) == "b")
+        #expect(list(["c", "a"]).unfolded(opened) == "c", "на раскрытый ответили")
+        #expect(list([]).unfolded(opened) == nil)
+    }
+
     @Test func choiceAndCommentGoTogether() throws {
         var form = DecisionForm(try decision())
         #expect(form.canSend, "совет агента уже выбран")

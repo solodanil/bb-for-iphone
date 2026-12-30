@@ -55,6 +55,9 @@ nonisolated struct DecisionList: Hashable, Sendable {
         open = (raw["open"]?.array ?? []).compactMap(Decision.init).sorted { $0.createdAt > $1.createdAt }
         recent = (raw["recent"]?.array ?? []).compactMap(Decision.init)
     }
+
+    /// Какой вопрос раскрыт. Пришедший позже его не сворачивает: на него могут уже отвечать.
+    func unfolded(_ opened: String?) -> String? { open.contains { $0.id == opened } ? opened : open.first?.id }
 }
 
 /// Ответ, который ещё выбирают: на каждый вопрос вариант, свои слова или и то и другое.
