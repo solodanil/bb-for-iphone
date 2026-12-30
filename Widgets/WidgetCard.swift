@@ -130,7 +130,8 @@ struct WidgetCard<Check: View>: View {
                 Spacer(minLength: 0)
                 if clock.countsMinutes { Text(WidgetClock.span(clock.minutes(to: date))).monospacedDigit().foregroundStyle(WidgetInk.secondary) }
             case .text(let title, let value, let tone, let mark):
-                if let mark { check(mark) }
+                // Нажимать можно и рядом с кружком, а место в строке он занимает прежнее.
+                if let mark { check(mark).padding(.horizontal, -WidgetMark.reach.width).padding(.vertical, -WidgetMark.reach.height) }
                 Text(title).fontWeight(.medium).foregroundStyle(mark?.isDone == true ? WidgetInk.secondary : WidgetInk.text)
                 Spacer(minLength: 0)
                 if let value { Text(value).foregroundStyle(WidgetInk.tone(tone, WidgetInk.secondary)).layoutPriority(1) }
@@ -180,6 +181,9 @@ private struct WidgetBars: View {
 
 /// Кружок отметки в строке виджета.
 struct WidgetMark: View {
+    /// На сколько зона нажатия шире кружка. По высоте больше не даёт соседняя строка.
+    static let reach = CGSize(width: 10, height: 6)
+
     let isDone: Bool
 
     var body: some View {
@@ -192,6 +196,8 @@ struct WidgetMark: View {
             }
         }
         .frame(width: 20, height: 20)
+        .padding(.horizontal, Self.reach.width)
+        .padding(.vertical, Self.reach.height)
         .contentShape(.rect)
     }
 }

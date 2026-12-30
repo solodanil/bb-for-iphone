@@ -61,7 +61,8 @@ struct TaskView: View {
             PageGroup(title: "Подзадачи") {
                 PageRows(items: subtasks) { subtask in
                     HStack(alignment: .top, spacing: 12) {
-                        Button { Task { await model.pages.change(subtask, .status(subtask.status == .done ? .todo : .done)) } } label: { CheckMark(isOn: subtask.status == .done).contentShape(.rect) }
+                        Button { Task { await model.pages.change(subtask, .status(subtask.status == .done ? .todo : .done)) } } label: { CheckMark(isOn: subtask.status == .done).padding(11).contentShape(.rect) }
+                            .padding(-11)
                             .accessibilityLabel(subtask.status == .done ? "Вернуть в работу" : "Отметить готовой")
                         Button { push(.task(subtask.id)) } label: { TwoLines(title: subtask.title, isStruck: subtask.status.isClosed).contentShape(.rect) }
                     }
