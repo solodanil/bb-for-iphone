@@ -39,7 +39,7 @@ struct Composer: View {
     /// Палец ушёл с «плюса»: если отпустить его мимо снимков, ряд закроется.
     @State private var hasLeftPlus = false
     /// Буфер спрашиваем при открытии меню, а не на каждую букву.
-    @State private var canPaste = false
+    @State private var pasteTitle: String?
     @Environment(\.isCovered) private var isCovered
     @State private var width: CGFloat = 0
     /// Поле уже раскрыто под текст.
@@ -168,12 +168,12 @@ struct Composer: View {
     private struct DraftFile: Identifiable {
         let id: String
         let attachment: Attachment?
-        var preview: UIImage?
+        var pending: PendingFile?
     }
 
     private var attachments: [Attachment] { model.draftAttachments[key] ?? [] }
-    private var pending: [PendingPhoto] { model.pendingPhotos[key] ?? [] }
-    private var files: [DraftFile] { attachments.map { DraftFile(id: $0.id, attachment: $0) } + pending.map { DraftFile(id: $0.id, attachment: nil, preview: $0.preview) } }
+    private var pending: [PendingFile] { model.pendingFiles[key] ?? [] }
+    private var files: [DraftFile] { attachments.map { DraftFile(id: $0.id, attachment: $0) } + pending.map { DraftFile(id: $0.id, attachment: nil, pending: $0) } }
     private var ghost: String? { text.isEmpty ? suggestion : nil }
     private var needsExpansion: Bool { ComposerFit.needsExpansion(ghost ?? text, width: width, wasExpanded: ghost == nil && wasExpanded) }
     private var isExpanded: Bool { !files.isEmpty || needsExpansion }
@@ -274,6 +274,7 @@ struct Composer: View {
                 .foregroundStyle(BBColor.text)
                 .focused(isFocused)
                 .disabled(!allowsText)
+                .background { PasteCatcher(isEnabled: allowsFiles) { model.attach($0, to: key) }.accessibilityHidden(true) }
                 .animation(nil, value: form)
                 .accessibilityIdentifier("composer")
             // Подсказка стоит ровно там, где потом окажется текст, поэтому при вставке ничего не сдвигается.
@@ -331,8 +332,8 @@ struct Composer: View {
         var items = [AttachmentMenu.Item(title: "Фото", icon: "glyph-image", action: openPhotos)]
         if UIImagePickerController.isSourceTypeAvailable(.camera) { items.append(.init(title: "Камера", icon: "glyph-camera") { choose(.camera) }) }
         items.append(.init(title: "Файлы", icon: "glyph-file") { choose(.files) })
-        if canPaste {
-            items.append(.init(title: "Вставить картинку", icon: "ui-copy") {
+        if let pasteTitle {
+            items.append(.init(title: pasteTitle, icon: "ui-copy") {
                 stage.close()
                 paste()
             })
@@ -341,7 +342,9 @@ struct Composer: View {
     }
 
     private func openMenu() {
-        canPaste = UIPasteboard.general.hasImages
+        // Сами данные не трогаем: на них система спросила бы разрешение.
+        let types = (UIPasteboard.general.types(forItemSet: nil) ?? []).compactMap { PastedFile.type(in: $0) }
+        pasteTitle = types.isEmpty ? nil : types.allSatisfy { UTType($0)?.conforms(to: .image) == true } ? "Вставить картинку" : "Вставить файл"
         stage.show(.menu)
     }
 
@@ -391,7 +394,7 @@ struct Composer: View {
 
     private func take(_ fliers: [AttachmentStage.Flier]) {
         for flier in fliers where !stage.fliers.contains(where: { $0.id == flier.id }) { stage.fliers.append(flier) }
-        model.attach(fliers.map { flier in PendingPhoto(id: flier.id, preview: flier.image) { try await PhotoLibrary.data(flier.asset) } }, to: key)
+        model.attach(fliers.map { flier in PendingFile(id: flier.id, preview: flier.image) { try await AttachmentFiles.addImage(try await PhotoLibrary.data(flier.asset), id: flier.id) } }, to: key)
         stage.land(Set(fliers.map(\.id)))
     }
 
@@ -400,7 +403,7 @@ struct Composer: View {
         return ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 ForEach(files) { file in
-                    LocalAttachmentTile(attachment: file.attachment, preview: file.preview)
+                    LocalAttachmentTile(attachment: file.attachment, preview: file.pending?.preview, pendingName: file.pending?.isImage == false ? file.pending?.name : nil)
                         .anchorPreference(key: TileAnchors.self, value: .bounds) { [file.id: $0] }
                         // Снимок ещё летит сюда поверх поля.
                         .opacity(inFlight.contains(file.id) ? 0 : 1)
@@ -417,7 +420,7 @@ struct Composer: View {
                             .buttonStyle(.plain)
                             .opacity(inFlight.contains(file.id) ? 0 : 1)
                             .animation(.easeOut(duration: 0.15), value: inFlight)
-                            .accessibilityLabel("Убрать \(file.attachment?.name ?? "фото")")
+                            .accessibilityLabel("Убрать \(file.attachment?.name ?? file.pending?.name ?? "файл")")
                         }
                 }
             }
@@ -440,8 +443,7 @@ struct Composer: View {
     private func attach(_ steps: [() async throws -> Attachment]) { model.attach(to: key, steps) }
 
     private func paste() {
-        let images = UIPasteboard.general.images ?? []
-        attach(images.map { image in { try await AttachmentFiles.addImage(image.jpegData(compressionQuality: 0.95) ?? Data()) } })
+        model.attach(UIPasteboard.general.itemProviders.compactMap(PastedFile.pending), to: key)
     }
 
     // MARK: Кнопки
@@ -469,7 +471,7 @@ struct Composer: View {
                     sendButton
                 }
             } else if hasContent {
-                circle("ui-up", title: "Фото готовится", action: {}).opacity(0.35).disabled(true)
+                circle("ui-up", title: "Вложение готовится", action: {}).opacity(0.35).disabled(true)
             } else if isWorking {
                 circle("ui-stop", title: "Остановить", action: stop)
             }
