@@ -135,10 +135,8 @@ struct MainView: View {
 
     private func open(_ thread: ThreadSummary, message: Int?) {
         model.open(thread, message: message)
-        if plugin != nil {
-            // Со страницы уходим сразу в чат: он проявляется на её месте. Открытая поверх задача уезжает сама.
-            if page == .chat, path.isEmpty { withAnimation(.smooth(duration: 0.25)) { closePlugin() } } else { closePlugin() }
-        }
+        // Со страницы уходим сразу в чат: он проявляется на её месте. Открытая поверх задача уезжает сама, даже если под ней не страница, а чат.
+        if plugin != nil, page == .chat, path.isEmpty { withAnimation(.smooth(duration: 0.25)) { closePlugin() } } else { closePlugin() }
         show(.chat)
     }
 

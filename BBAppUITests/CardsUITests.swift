@@ -66,6 +66,22 @@ final class CardsUITests: GatewayTestCase {
         app.links["Идеи для рилсов из секунд года"].tap()
         XCTAssertTrue(app.staticTexts["Идеи для рилсов из секунд года"].waitForExistence(timeout: 15))
         shot("k9-thread")
+
+        // Задача, открытая из чата, закрывается, когда из неё переходят в тред.
+        app.buttons["Треды"].firstMatch.tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        try await Task.sleep(for: .seconds(1))
+        row.tap()
+        let task = app.buttons.matching(NSPredicate(format: "label CONTAINS 'BBI-22'")).firstMatch
+        try await scroll(to: task)
+        task.tap()
+        let taskThread = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Пуши: проверка'")).firstMatch
+        XCTAssertTrue(taskThread.waitForExistence(timeout: 20), "задача открылась поверх чата")
+        taskThread.tap()
+        XCTAssertTrue(app.staticTexts["Идеи для рилсов из секунд года"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Поручить агенту"].waitForNonExistence(timeout: 5), "задача закрылась")
+        XCTAssertTrue(app.buttons["Действия с тредом"].isHittable, "на экране чат")
+        shot("k10-task-thread")
     }
 
     /// Карточка дорисовывается, когда подъезжает к экрану, поэтому листаем понемногу и ждём, пока высота устоится.
