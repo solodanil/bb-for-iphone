@@ -40,35 +40,16 @@ struct QuestionHeading: View {
     }
 }
 
-/// Вводная к вопросу: две строки, остальное по нажатию.
+/// Вводная к вопросу.
 struct QuestionContext: View {
     let text: String
     let isMarkdown: Bool
-    @State private var isOpen = false
-    @State private var shown: CGFloat = 0
-    @State private var full: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            words
-                .lineLimit(isOpen ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .onGeometryChange(for: CGFloat.self, of: \.size.height) { shown = $0 }
-                .background(alignment: .top) {
-                    words.fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
-                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { full = $0 }
-                }
-            if !isOpen, full > shown + 1 {
-                Button { withAnimation(.smooth(duration: 0.25)) { isOpen = true } } label: {
-                    Text("Показать целиком").font(.bb(.subheadline, .medium)).foregroundStyle(BBColor.text).contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-            }
-        }
+        QuestionText(text: text, isMarkdown: isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .textSelection(.enabled)
     }
-
-    private var words: some View { QuestionText(text: text, isMarkdown: isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
 }
 
 /// Свои слова к ответу: текстом или голосом.
