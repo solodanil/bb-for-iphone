@@ -2,6 +2,20 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>BBAppGroup</key>
+	<string>group.$(BB_BUNDLE_ID)</string>
+	<!-- По этой ссылке приложение открывает расширение «Поделиться». -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>$(BB_BUNDLE_ID)</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>$(BB_BUNDLE_ID)</string>
+			</array>
+		</dict>
+	</array>
 	<key>BBKeychainGroup</key>
 	<string>$(AppIdentifierPrefix)$(BB_BUNDLE_ID).shared</string>
 	<key>NSUserActivityTypes</key>

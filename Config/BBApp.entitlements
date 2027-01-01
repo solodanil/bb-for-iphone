@@ -13,5 +13,10 @@
 	<true/>
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Общая папка с расширением «Поделиться». -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(BB_BUNDLE_ID)</string>
+	</array>
 </dict>
 </plist>

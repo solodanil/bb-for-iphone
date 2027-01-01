@@ -17,7 +17,7 @@ It is an unofficial client, not made or endorsed by the bb team. The app's inter
   <img src="docs/today.png" width="32%" alt="Today: the plan for the day">
 </p>
 
-It also has Home Screen and Lock Screen widgets, voice dictation, photo and file attachments, and notifications you can reply to without opening the app.
+It also has Home Screen and Lock Screen widgets, voice dictation, photo and file attachments, a Share menu item that puts links, text, photos and files into a new thread, and notifications you can reply to without opening the app.
 
 Hold the Send button to choose the agent, model, effort and access for a message.
 
@@ -73,6 +73,7 @@ The chat works with bb alone. Some screens read data from bb plugins, and if one
 | `BBApp` | The app: `Core` for data and networking, `Features` for screens |
 | `BBWidgets`, `Widgets` | Widgets and the code they share with the app |
 | `BBNotifications` | Notification extension: reply buttons and project icons |
+| `BBShare` | Share extension: hands links, text and files over to the app through an App Group |
 | `Shared` | Design tokens and Markdown rendering |
 | `Web` | Source of the card page. After changes, run `npm ci && npm run build` there and commit the result in `BBApp/Resources/Cards` |
 | `Server/push-relay` | Sends bb notifications through APNs |

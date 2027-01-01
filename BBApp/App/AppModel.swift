@@ -75,6 +75,10 @@ final class AppModel {
     /// Дочитывает очередь и черновики, если с первого раза не вышло.
     @ObservationIgnored private var restoring: Task<Void, Never>?
     @ObservationIgnored private var isRestored = false
+    /// Из меню «Поделиться» что-то пришло: экран откроет новый тред.
+    var hasShared = false
+    /// Файлы готовятся не сразу, и посылка ещё лежит в папке: второй раз её не берём.
+    @ObservationIgnored private var takenParcels: Set<String> = []
     /// Растёт, когда человек уходит на другой экран: созданный тред откроется, только если он остался на месте.
     @ObservationIgnored private(set) var place = 0
     @ObservationIgnored private var lostCreation: (project: String, text: String, at: Date, known: Set<String>)?
@@ -221,6 +225,7 @@ final class AppModel {
         let cachedList = Task {
             await ProtectedData.wait()
             await restoreUnsent()
+            takeShared()
             await loadCachedList()
         }
         self.cachedList = cachedList
@@ -232,6 +237,7 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(1))
                 await ProtectedData.wait()
                 await restoreUnsent()
+                takeShared()
             }
         }
         refreshList(withProjects: true)
@@ -250,6 +256,15 @@ final class AppModel {
         Task { await AttachmentFiles.removeAll(except: used) }
     }
 
+    /// Забирает присланное из меню «Поделиться» в черновик нового треда. До входа и чтения старых черновиков оно ждёт в общей папке.
+    func takeShared() {
+        guard isRestored, isActive, device != nil else { return }
+        let parcels = SharedInbox().parcels().filter { takenParcels.insert($0.id).inserted }
+        guard !parcels.isEmpty else { return }
+        for parcel in parcels { drafts.take(parcel, to: Self.newThreadDraft) }
+        hasShared = true
+    }
+
     /// Виджеты и уведомления ходят в bb сами, без приложения.
     private func shareAccess(_ device: DeviceCredential?) {
         if SharedAccess().share(device) { WidgetCenter.shared.reloadAllTimelines() }
@@ -265,6 +280,7 @@ final class AppModel {
             realtime?.resume()
             Task { await push.refresh() }
             takeUnsentReplies()
+            takeShared()
             isListOutdated = true
             timeline?.reload()
             refreshList(withProjects: true)
@@ -307,6 +323,7 @@ final class AppModel {
         outbox.stop()
         dictation.clear()
         drafts.clear()
+        SharedInbox().clear()
         RemoteFiles.clear()
         pages.clear()
         cards.clear()
