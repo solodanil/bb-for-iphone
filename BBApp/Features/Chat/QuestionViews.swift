@@ -14,6 +14,98 @@ struct QuestionText: View {
     static func marked(_ text: String, names: ChatNames) -> AttributedString { ChatMarkdown.inline(ChatLinks.markdown(text, names: names)).dressed }
 }
 
+/// Вопрос в карточке. Агенты часто пишут в него и предысторию, поэтому размер обычный, а полужирным только сам вопрос.
+struct QuestionHeading: View {
+    @Environment(AppModel.self) private var model
+    let question: PendingInteraction.Question
+
+    var body: some View {
+        MentionText(content: content).tint(BBColor.text)
+            .font(.bb(.body)).foregroundStyle(BBColor.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var content: AttributedString {
+        var content = question.isMarkdown ? QuestionText.marked(question.prompt, names: model.chatNames) : AttributedString(question.prompt)
+        for range in QuestionEmphasis.ranges(in: String(content.characters)) {
+            let start = content.index(content.startIndex, offsetByCharacters: range.lowerBound)
+            let end = content.index(start, offsetByCharacters: range.count)
+            // Код остаётся моноширинным: свой шрифт поверх разметки его бы заменил.
+            for run in content[start..<end].runs where run.inlinePresentationIntent?.contains(.code) != true {
+                content[run.range].swiftUI.font = .bb(.body, .semibold)
+            }
+        }
+        return content
+    }
+}
+
+/// Вводная к вопросу: две строки, остальное по нажатию.
+struct QuestionContext: View {
+    let text: String
+    let isMarkdown: Bool
+    @State private var isOpen = false
+    @State private var shown: CGFloat = 0
+    @State private var full: CGFloat = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            words
+                .lineLimit(isOpen ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { shown = $0 }
+                .background(alignment: .top) {
+                    words.fixedSize(horizontal: false, vertical: true).hidden().accessibilityHidden(true)
+                        .onGeometryChange(for: CGFloat.self, of: \.size.height) { full = $0 }
+                }
+            if !isOpen, full > shown + 1 {
+                Button { withAnimation(.smooth(duration: 0.25)) { isOpen = true } } label: {
+                    Text("Показать целиком").font(.bb(.subheadline, .medium)).foregroundStyle(BBColor.text).contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var words: some View { QuestionText(text: text, isMarkdown: isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
+}
+
+/// Свои слова к ответу: текстом или голосом.
+struct AnswerField: View {
+    @Environment(AppModel.self) private var model
+    let key: String
+    let placeholder: String
+    @Binding var text: String
+
+    var body: some View {
+        Group {
+            if let state = model.dictation.states[key] {
+                DictationBar(state: state, levels: model.dictation.levels, finish: { model.dictation.finish(key, sends: $0) },
+                             retry: { model.dictation.retry(key) }, discard: { model.dictation.discard(key) })
+            } else {
+                HStack(alignment: .bottom, spacing: 10) {
+                    TextField(placeholder, text: $text, axis: .vertical).lineLimit(1...6).font(.bb(.body))
+                        .padding(.vertical, 13)
+                        .accessibilityIdentifier("decision-comment")
+                    Button { Task { await model.dictation.start(key) } } label: { Icon("ui-mic").foregroundStyle(BBColor.text).frame(width: 30, height: 48).contentShape(.rect) }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Надиктовать")
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 9)
+                .background(BBColor.background, in: .rect(cornerRadius: 24, style: .continuous))
+            }
+        }
+        .onChange(of: model.dictation.results[key], initial: true) {
+            guard let result = model.dictation.take(key) else { return }
+            text = [text.trimmingCharacters(in: .whitespacesAndNewlines), result.text].filter { !$0.isEmpty }.joined(separator: " ")
+        }
+        .onAppear { model.fieldAppeared(key) }
+        .onDisappear { model.dictation.fieldDisappeared(key) }
+    }
+}
+
 /// Картинки под текстом вопроса: одна во всю ширину, несколько в ряд.
 struct QuestionPictures: View {
     let pictures: [PendingInteraction.Picture]

@@ -214,8 +214,8 @@ struct DictationTarget {
             let isEdit = key.hasSuffix(Self.editSuffix)
             draft = isEdit ? String(key.dropLast(Self.editSuffix.count)) : key
             thread = isEdit ? nil : key
-        } else if key == AppModel.newThreadDraft || key == WidgetsView.draft {
-            // Новый тред сам не создаётся: проект и модель выбирают на экране.
+        } else if key == AppModel.newThreadDraft || key == WidgetsView.draft || key.hasPrefix(Self.answerPrefix) {
+            // Новый тред сам не создаётся: проект и модель выбирают на экране. Ответ на вопрос тоже отправляют из карточки.
             draft = key
             thread = nil
         } else {
@@ -224,4 +224,6 @@ struct DictationTarget {
     }
 
     static let editSuffix = "-edit"
+    /// Поле в карточке вопроса.
+    static let answerPrefix = "answer-"
 }

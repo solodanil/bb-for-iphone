@@ -9,6 +9,11 @@ final class InteractionStore {
         var resolve: (PendingInteraction, JSONValue) async throws -> Void
         var answerDecision: (String, PendingInteraction, JSONValue) async throws -> Void
         var cancel: (PendingInteraction) async throws -> Void
+        /// Свои слова к вопросу лежат в черновиках: выход из треда их не стирает.
+        var draft: (_ key: String) -> String = { _ in "" }
+        var keep: (_ text: String, _ key: String) -> Void = { _, _ in }
+        /// На вопрос ответили: ни черновик, ни запись голоса больше не нужны.
+        var forget: (_ key: String) -> Void = { _ in }
     }
 
     let threadId: String
@@ -59,11 +64,13 @@ final class InteractionStore {
         // Тот же вопрос пришёл ещё раз: выбранное не сбрасываем.
         if next?.id != current?.id {
             error = nil
+            if let form { for index in form.questions.indices { source.forget(Self.fieldKey(form.interactionId, index)) } }
             form = nil
             input = nil
             if case .form(let fields)? = next?.content, let id = next?.id { input = InputForm(interactionId: id, form: fields) }
             if case .questions(_, let questions)? = next?.content, let id = next?.id { form = QuestionForm(interactionId: id, questions: questions) }
-            if let started, started.interaction.id == next?.id { form?.toggle(started.option.value) }
+            if let started, started.interaction.id == next?.id, form?.selected.contains(started.option.value) == false { form?.toggle(started.option.value) }
+            recall()
         }
         current = next
     }
@@ -73,13 +80,24 @@ final class InteractionStore {
     func toggle(_ value: String) { form?.toggle(value) }
     func back() { form?.back() }
 
-    /// Можно ли ответить своими словами.
-    var acceptsText: Bool { form?.question.allowsText ?? true }
+    /// Ключ поля текущего вопроса: по нему живут черновик и диктовка.
+    var fieldKey: String? { form.map { Self.fieldKey($0.interactionId, $0.index) } }
 
-    /// Свои слова из поля ввода на текущий вопрос.
-    func write(_ text: String) async {
-        form?.write(text)
-        await advance()
+    private static func fieldKey(_ interaction: String, _ index: Int) -> String { "\(DictationTarget.answerPrefix)\(interaction)-\(index)" }
+
+    /// Свои слова к текущему вопросу.
+    func comment(_ text: String) {
+        guard let form, let fieldKey else { return }
+        self.form?.comment(text, at: form.index)
+        source.keep(text, fieldKey)
+    }
+
+    /// Берёт слова из черновиков: набранные в прошлый раз или надиктованные, пока поля не было на экране.
+    func recall() {
+        guard let form else { return }
+        for index in form.questions.indices {
+            if let text = source.draft(Self.fieldKey(form.interactionId, index)).nonEmpty { self.form?.comment(text, at: index) }
+        }
     }
 
     func advance() async {

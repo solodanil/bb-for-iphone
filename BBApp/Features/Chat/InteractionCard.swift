@@ -5,7 +5,7 @@ struct InteractionCard: View {
     @Environment(AppModel.self) private var model
     let store: InteractionStore
     let interaction: PendingInteraction
-    /// «Доработать» и «Свой ответ» поднимают клавиатуру: пояснение пишется в общем поле.
+    /// «Доработать» поднимает клавиатуру: что поправить в плане, пишут в общем поле.
     let write: () -> Void
     @State private var gallery = PictureGallery()
 
@@ -48,8 +48,8 @@ struct InteractionCard: View {
 
     @ViewBuilder private func questions(_ form: QuestionForm, context: String?) -> some View {
         let question = form.question
-        if form.index == 0, let context { QuestionText(text: context, isMarkdown: question.isMarkdown).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
-        QuestionText(text: question.prompt, isMarkdown: question.isMarkdown).font(.bb(.title3, .semibold)).foregroundStyle(BBColor.text).accessibilityAddTraits(.isHeader)
+        if form.index == 0, let context { QuestionContext(text: context, isMarkdown: question.isMarkdown) }
+        QuestionHeading(question: question)
         QuestionPictures(pictures: question.pictures).id("\(question.id)-pictures")
         if !question.options.isEmpty {
             VStack(spacing: 0) {
@@ -60,17 +60,27 @@ struct InteractionCard: View {
             }
             .id(question.id)
         }
-        if let own = form.answers[question.id]?.text { Text("Свой ответ: \(own)").font(.bb(.subheadline)).foregroundStyle(BBColor.secondary) }
+        if question.allowsText, let key = store.fieldKey {
+            AnswerField(key: key, placeholder: question.fieldHint, text: Binding { store.form?.comment ?? "" } set: { store.comment($0) })
+                .id(key)
+                // Надиктованное могло прийти, пока поля не было на экране.
+                .onChange(of: model.drafts.revision) { store.recall() }
+        }
         HStack(spacing: 8) {
-            if form.index > 0 { button("Назад", .second) { store.back() } }
-            if question.options.isEmpty, !form.canContinue {
-                button("Написать ответ", .main) { write() }
-            } else {
-                button(form.isLast ? "Ответить" : "Дальше", .main) { await store.advance() }.disabled(!form.canContinue).opacity(form.canContinue ? 1 : 0.35)
-            }
+            if form.index > 0 { button("Назад", .second) { store.back() }.disabled(isDictating) }
+            let canContinue = form.canContinue && !isDictating
+            button(form.isLast ? "Ответить" : "Дальше", .main) { await store.advance() }.disabled(!canContinue).opacity(canContinue ? 1 : 0.35)
         }
         if form.questions.count > 1 {
             Text("Вопрос \(form.index + 1) из \(form.questions.count)").font(.bb(.subheadline)).foregroundStyle(BBColor.tertiary).frame(maxWidth: .infinity)
+        }
+    }
+
+    /// Пока голос не стал текстом, ответ ушёл бы без него.
+    private var isDictating: Bool {
+        switch store.fieldKey.flatMap({ model.dictation.states[$0] }) {
+        case .recording, .transcribing: true
+        case .failed, nil: false
         }
     }
 

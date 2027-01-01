@@ -29,9 +29,11 @@ final class QuestionsUITests: GatewayTestCase {
         shot("51-decision")
         app.buttons["Дальше"].tap()
         XCTAssertTrue(app.buttons["Назад"].waitForExistence(timeout: 10))
-        field.tap()
-        field.typeText("Три ночи")
-        app.buttons["Отправить"].tap()
+        XCTAssertFalse(field.exists, "у вопроса своё поле в карточке")
+        let comment = app.descendants(matching: .any)["decision-comment"].firstMatch
+        comment.tap()
+        comment.typeText("Три ночи")
+        app.buttons["Ответить"].tap()
         XCTAssertTrue(app.buttons["Назад"].waitForNonExistence(timeout: 20))
         try await expect("Три ночи")
 
