@@ -10,6 +10,7 @@
 		BB1F0000000000000000000C /* Perception in Frameworks */ = {isa = PBXBuildFile; productRef = BB1F0000000000000000000B /* Perception */; };
 		BB1F000000000000000000AC /* BBWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB1F000000000000000000A2 /* BBWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BB1F000000000000000000BC /* BBNotifications.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB1F000000000000000000B2 /* BBNotifications.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BB1F000000000000000000EC /* BBShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = BB1F000000000000000000E2 /* BBShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		BB1F000000000000000000D3 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = BB1F000000000000000000D1 /* SwiftDraw */; };
 		BB1F000000000000000000D4 /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = BB1F000000000000000000D2 /* SwiftDraw */; };
 /* End PBXBuildFile section */
@@ -43,6 +44,13 @@
 			remoteGlobalIDString = BB1F000000000000000000B1;
 			remoteInfo = BBNotifications;
 		};
+		BB1F000000000000000000EB /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = C024481F2FA4E2AF0051DD28 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BB1F000000000000000000E1;
+			remoteInfo = BBShare;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -54,6 +62,7 @@
 			files = (
 				BB1F000000000000000000AC /* BBWidgets.appex in Embed Foundation Extensions */,
 				BB1F000000000000000000BC /* BBNotifications.appex in Embed Foundation Extensions */,
+				BB1F000000000000000000EC /* BBShare.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -66,6 +75,7 @@
 		BB1F00000000000000000062 /* BBAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = BBAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB1F000000000000000000A2 /* BBWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BBWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB1F000000000000000000B2 /* BBNotifications.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BBNotifications.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB1F000000000000000000E2 /* BBShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = BBShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB1F000000000000000000C1 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Signing.xcconfig; path = Config/Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -105,6 +115,16 @@
 			);
 			target = BB1F000000000000000000B1 /* BBNotifications */;
 		};
+		BB1F000000000000000000EE /* Exceptions for "BBApp" folder in "BBShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Core/Files/Attachment.swift,
+				Core/Files/PastedFile.swift,
+				Core/Files/SharedInbox.swift,
+				Core/JSON/JSONValue.swift,
+			);
+			target = BB1F000000000000000000E1 /* BBShare */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -113,6 +133,7 @@
 			exceptions = (
 				BB1F000000000000000000AE /* Exceptions for "BBApp" folder in "BBWidgets" target */,
 				BB1F000000000000000000BE /* Exceptions for "BBApp" folder in "BBNotifications" target */,
+				BB1F000000000000000000EE /* Exceptions for "BBApp" folder in "BBShare" target */,
 			);
 			path = BBApp;
 			sourceTree = "<group>";
@@ -140,6 +161,11 @@
 		BB1F000000000000000000B3 /* BBNotifications */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = BBNotifications;
+			sourceTree = "<group>";
+		};
+		BB1F000000000000000000E3 /* BBShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = BBShare;
 			sourceTree = "<group>";
 		};
 		BB1F000000000000000000F1 /* Widgets */ = {
@@ -188,6 +214,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB1F000000000000000000E5 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -203,6 +236,7 @@
 				BB1F000000000000000000F1 /* Widgets */,
 				BB1F000000000000000000A3 /* BBWidgets */,
 				BB1F000000000000000000B3 /* BBNotifications */,
+				BB1F000000000000000000E3 /* BBShare */,
 			);
 			sourceTree = "<group>";
 		};
@@ -214,6 +248,7 @@
 				BB1F00000000000000000062 /* BBAppUITests.xctest */,
 				BB1F000000000000000000A2 /* BBWidgets.appex */,
 				BB1F000000000000000000B2 /* BBNotifications.appex */,
+				BB1F000000000000000000E2 /* BBShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -235,6 +270,7 @@
 			dependencies = (
 				BB1F000000000000000000AA /* PBXTargetDependency */,
 				BB1F000000000000000000BA /* PBXTargetDependency */,
+				BB1F000000000000000000EA /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				BB1F000000000000000000F1 /* Widgets */,
@@ -336,6 +372,26 @@
 			productReference = BB1F000000000000000000B2 /* BBNotifications.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		BB1F000000000000000000E1 /* BBShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB1F000000000000000000E7 /* Build configuration list for PBXNativeTarget "BBShare" */;
+			buildPhases = (
+				BB1F000000000000000000E4 /* Sources */,
+				BB1F000000000000000000E5 /* Frameworks */,
+				BB1F000000000000000000E6 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				BB1F000000000000000000E3 /* BBShare */,
+			);
+			name = BBShare;
+			productName = BBShare;
+			productReference = BB1F000000000000000000E2 /* BBShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -357,6 +413,9 @@
 						CreatedOnToolsVersion = 27.1;
 					};
 					BB1F000000000000000000B1 = {
+						CreatedOnToolsVersion = 27.1;
+					};
+					BB1F000000000000000000E1 = {
 						CreatedOnToolsVersion = 27.1;
 					};
 					BB1F00000000000000000061 = {
@@ -389,6 +448,7 @@
 				BB1F00000000000000000061 /* BBAppUITests */,
 				BB1F000000000000000000A1 /* BBWidgets */,
 				BB1F000000000000000000B1 /* BBNotifications */,
+				BB1F000000000000000000E1 /* BBShare */,
 			);
 		};
 /* End PBXProject section */
@@ -423,6 +483,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BB1F000000000000000000B6 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB1F000000000000000000E6 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -467,6 +534,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB1F000000000000000000E4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -489,6 +563,11 @@
 			isa = PBXTargetDependency;
 			target = BB1F000000000000000000B1 /* BBNotifications */;
 			targetProxy = BB1F000000000000000000BB /* PBXContainerItemProxy */;
+		};
+		BB1F000000000000000000EA /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BB1F000000000000000000E1 /* BBShare */;
+			targetProxy = BB1F000000000000000000EB /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -831,6 +910,31 @@
 			};
 			name = Debug;
 		};
+		BB1F000000000000000000E8 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/BBShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Info-BBShare.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = bb;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BB_BUNDLE_ID).Share";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
 		BB1F000000000000000000A9 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -869,6 +973,31 @@
 				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(BB_BUNDLE_ID).Notifications";
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		BB1F000000000000000000E9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Config/BBShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = "Config/Info-BBShare.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = bb;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = "@executable_path/Frameworks @executable_path/../../Frameworks";
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(BB_BUNDLE_ID).Share";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SKIP_INSTALL = YES;
@@ -934,6 +1063,15 @@
 			buildConfigurations = (
 				BB1F000000000000000000B8 /* Debug */,
 				BB1F000000000000000000B9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BB1F000000000000000000E7 /* Build configuration list for PBXNativeTarget "BBShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB1F000000000000000000E8 /* Debug */,
+				BB1F000000000000000000E9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

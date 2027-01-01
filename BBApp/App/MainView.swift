@@ -41,7 +41,14 @@ struct MainView: View {
             model.push.requestedThread = nil
             openFromNotification(thread)
         }
+        .onChange(of: model.hasShared, initial: true) { _, hasShared in
+            guard hasShared else { return }
+            model.hasShared = false
+            dismissSheets()
+            startNew()
+        }
         .onOpenURL { url in
+            if SharedInbox.isLink(url) { return model.takeShared() }
             switch WidgetLink(url) {
             case .usage: dismissSheets(); open(.usage)
             case .thread(let id): openFromNotification(id)
@@ -53,12 +60,7 @@ struct MainView: View {
     private var pages: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
-                ThreadListView(isSearching: $isSearching, revealed: $revealed, open: open, showChat: { show(.chat) }, startNew: {
-                    model.closeThread()
-                    closePlugin()
-                    show(.chat)
-                    wantsKeyboard = true
-                }, show: open)
+                ThreadListView(isSearching: $isSearching, revealed: $revealed, open: open, showChat: { show(.chat) }, startNew: startNew, show: open)
                 .environment(\.isCovered, page == .chat && !isMoving)
                 .containerRelativeFrame(.horizontal)
                 .visualEffect { [reduceMotion] content, geometry in
@@ -151,6 +153,14 @@ struct MainView: View {
         path = []
         plugin = next
         show(.chat)
+    }
+
+    private func startNew() {
+        opening = nil
+        model.closeThread()
+        closePlugin()
+        show(.chat)
+        wantsKeyboard = true
     }
 
     private func closePlugin() {

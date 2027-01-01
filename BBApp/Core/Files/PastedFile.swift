@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Картинки и файлы из буфера обмена. Текст и ссылки поле ввода вставляет само.
+/// Картинки и файлы из буфера обмена и меню «Поделиться». Текст и ссылки поле ввода вставляет само.
 nonisolated enum PastedFile {
     /// Вложение по типу: у таких данных текст рядом — лишь подпись или адрес, если он не стоит первым.
     private static let media: [UTType] = [.image, .audiovisualContent, .pdf, .archive, .presentation, .spreadsheet]
@@ -37,21 +37,8 @@ nonisolated enum PastedFile {
         return base + "." + ending
     }
 
-    /// Чтение начинается сразу: разрешение на буфер действует, пока идёт сама вставка.
-    @MainActor static func pending(_ provider: NSItemProvider) -> PendingFile? {
-        guard let type = type(of: provider) else { return nil }
-        let id = UUID().uuidString
-        let name = name(provider.suggestedName, type: type)
-        let reading = Task.immediate {
-            let file = try await copy(provider, type: type, name: name)
-            defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            return try await AttachmentFiles.addFile(file, id: id)
-        }
-        return PendingFile(id: id, name: name, isImage: UTType(type)?.conforms(to: .image) == true) { _ in try await reading.value }
-    }
-
     /// Система убирает свой файл, как только вернётся обработчик, поэтому забираем его внутри.
-    @MainActor private static func copy(_ provider: NSItemProvider, type: String, name: String) async throws -> URL {
+    @MainActor static func copy(_ provider: NSItemProvider, type: String, name: String) async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 continuation.resume(with: Result {
