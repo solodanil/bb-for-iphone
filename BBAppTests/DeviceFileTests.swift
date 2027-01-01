@@ -110,6 +110,7 @@ struct PhotoTests {
         #expect(target("thr_1-edit") == ["thr_1", nil], "правка не уходит новым сообщением")
         #expect(target("new") == ["new", nil])
         #expect(target("widgets") == ["widgets", nil])
+        #expect(target("answer-1-0") == ["answer-1-0", nil], "ответ агенту отправляют из карточки")
         #expect(target("decision-1-q") == nil)
     }
 

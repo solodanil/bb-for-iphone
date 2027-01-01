@@ -425,14 +425,13 @@ struct ChatView: View {
 
     private var question: PendingInteraction? { model.interactions?.threadId == store.threadId ? model.interactions?.current : nil }
 
-    /// Пока агент ждёт, bb не принимает обычных сообщений: поле отвечает на сам вопрос.
+    /// Пока агент ждёт разрешения или правок к плану, bb не принимает обычных сообщений: поле отвечает на сам запрос.
     private var hint: String {
         switch question?.content {
-        case .questions: model.interactions?.acceptsText == false ? "Выберите вариант" : "Свой ответ"
         case .approval: "Объяснить, что сделать иначе"
         case .plan: "Что поправить в плане"
         case .form, .unsupported: "Агент ждёт ответа"
-        case nil: isWorking ? "Дополнить" : "Ответить"
+        case .questions, nil: isWorking ? "Дополнить" : "Ответить"
         }
     }
 
@@ -449,11 +448,13 @@ struct ChatView: View {
     }
 
     private var isAnswering: Bool { if case .questions = question?.content { true } else { false } }
+    /// У вопроса своё поле в карточке, второе под ним путало бы. Начатая правка и запись голоса остаются на экране.
+    private var showsComposer: Bool { !isAnswering || editing != nil || model.dictation.states[store.threadId] != nil }
     /// Форму заполняют в самой карточке: ключ, набранный в общем поле, ушёл бы агенту в чат.
     private var isBlocked: Bool {
         switch question?.content {
         case .form, .unsupported: true
-        default: model.interactions?.acceptsText == false
+        default: false
         }
     }
 
@@ -517,7 +518,7 @@ struct ChatView: View {
             // Без сабтредов плашка не должна оставлять просвет, поэтому отступ у неё свой.
             VStack(spacing: 0) {
                 SubthreadsPill(threadId: store.threadId, showsAll: $showsSubthreads)
-                composer(proxy)
+                if showsComposer { composer(proxy) }
             }
         }
         // Кнопка лежит поверх ленты и не меняет её отступ, иначе сама же и сдвигала бы низ. Меню прикрепления и панель модели её накрывают.
@@ -644,7 +645,9 @@ struct ChatView: View {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if let editing { return save(editing, message, proxy) }
         guard !message.isEmpty || model.drafts.hasFiles(in: store.threadId), !model.drafts.isPreparing(store.threadId) else { return }
-        if let question, let interactions = model.interactions { return answer(message, to: question, interactions) }
+        // Вопросу отвечают в карточке, а набранное здесь подождёт в черновике.
+        guard !isAnswering else { return }
+        if question != nil, let interactions = model.interactions { return answer(message, interactions) }
         desk.submitted()
         model.suggestions?.expire()
         raise(message)
@@ -659,14 +662,12 @@ struct ChatView: View {
         sentText = message
     }
 
-    /// На вопрос отвечаем самим текстом. Разрешение или план отклоняем, а текст уходит следом как поправка.
-    private func answer(_ message: String, to question: PendingInteraction, _ interactions: InteractionStore) {
+    /// Разрешение или план отклоняем, а текст уходит следом как поправка.
+    private func answer(_ message: String, _ interactions: InteractionStore) {
         guard !interactions.isSending else { return }
         text = ""
         Task {
-            if isAnswering {
-                await interactions.write(message)
-            } else if await interactions.decide(.deny) {
+            if await interactions.decide(.deny) {
                 model.send(message, steers: true)
             } else if text.isEmpty {
                 text = message

@@ -38,8 +38,13 @@ struct PendingInteractionTests {
         #expect(isLast)
         #expect(item.resolution(form.answers) == ["kind": "user_answer", "answers": ["when": ["selected": ["later"]], "what": ["selected": ["b"]]]])
         form.back()
-        form.write("в пятницу")
+        form.comment(" в пятницу ", at: 0)
+        #expect(item.resolution(form.answers)["answers"]?["when"] == ["selected": ["later"], "freeText": "в пятницу"], "слова дополняют выбор")
+        form.toggle("later")
         #expect(item.resolution(form.answers)["answers"]?["when"] == ["selected": [], "freeText": "в пятницу"])
+        #expect(form.canContinue)
+        form.comment("  ", at: 0)
+        #expect(!form.canContinue, "пробелы не ответ")
     }
 
     @Test func ownerDecisionKeepsAdviceAndAnswersByNumber() throws {
@@ -50,7 +55,9 @@ struct PendingInteractionTests {
         var form = QuestionForm(interactionId: item.id, questions: questions)
         #expect(form.selected == ["2"])
         #expect(item.decisionAnswer(form.answers) == ["answers": [["choice": 2, "comment": ""]]])
-        form.write("только 418")
+        form.comment("только 418", at: 0)
+        #expect(item.decisionAnswer(form.answers) == ["answers": [["choice": 2, "comment": "только 418"]]])
+        form.toggle("2")
         #expect(item.decisionAnswer(form.answers) == ["answers": [["choice": .null, "comment": "только 418"]]])
     }
 
@@ -82,6 +89,18 @@ struct PendingInteractionTests {
 
     @Test(arguments: [("[Figma](https://figma.com/x_(1)) и `код`", "Figma и код"), ("**Важно:** да\n- нет", "Важно: да\n- нет"), ("snake_case_name, 2 * 3", "snake_case_name, 2 * 3")])
     func markdownBecomesPlain(_ text: String, _ plain: String) { #expect(text.withoutMarkdown == plain) }
+
+    @Test(arguments: [
+        ("Какой доступ дать? Сейчас ключ может всё.", ["Какой доступ дать?"]),
+        ("PR готов. Тесты прошли.\n\nВлить его?", ["Влить его?"]),
+        ("Отправить Маше?\n\n> Когда ты будешь?\n> Жду", ["Отправить Маше?"]),
+        ("Выбери цвет. Их три.", ["Выбери цвет."]),
+        ("", []),
+    ])
+    func emphasizesTheQuestionItself(_ text: String, _ expected: [String]) {
+        let letters = Array(text)
+        #expect(QuestionEmphasis.ranges(in: text).map { String(letters[$0]) } == expected)
+    }
 
     @Test func unknownFormsAreShownButNotGuessed() throws {
         for item in [try interaction(decision, origin: ["kind": "plugin", "pluginId": "other", "rendererId": "decision"]),
@@ -275,7 +294,9 @@ struct PluginFormTests {
         server.failure = .network
         let store = server.store()
         await store.load()
-        await store.write("только 418")
+        store.toggle("2")
+        store.comment("только 418")
+        await store.advance()
         #expect(store.current != nil && store.error == "Нет сети, ответ не ушёл" && !store.isSending)
         await store.load()
         server.failure = nil
@@ -293,6 +314,28 @@ struct PluginFormTests {
         await store.load()
         #expect(await store.decide(.deny) == false)
         #expect(store.current == nil && store.error == nil && server.resolved.count == 1)
+    }
+
+    @Test func ownWordsSurviveLeavingTheThreadUntilAnswered() async throws {
+        let server = Server()
+        server.items = [try interaction(decision, origin: owner)]
+        var drafts: [String: String] = [:]
+        func open() -> InteractionStore {
+            InteractionStore(threadId: "t", source: .init(
+                load: { _ in server.items }, resolve: { _, _ in }, answerDecision: { _, _, body in server.decisions.append(body); server.items = [] }, cancel: { _ in },
+                draft: { drafts[$0] ?? "" }, keep: { drafts[$1] = $0 }, forget: { drafts[$0] = nil }
+            ))
+        }
+        let left = open()
+        await left.load()
+        left.comment("после обеда")
+        let store = open()
+        await store.load()
+        #expect(store.form?.comment == "после обеда")
+        drafts[try #require(store.fieldKey)] = "после обеда, в два"
+        store.recall()
+        await store.advance()
+        #expect(server.decisions == [["answers": [["choice": 2, "comment": "после обеда, в два"]]]] && drafts.isEmpty)
     }
 
     @Test func refreshKeepsTheChoiceOfTheSameQuestion() async throws {

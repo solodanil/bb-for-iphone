@@ -38,6 +38,9 @@ nonisolated struct PendingInteraction: Hashable, Identifiable, Sendable {
         /// Картинки вопроса и вариантов по порядку.
         var allPictures: [Picture] { pictures + options.compactMap(\.picture) }
 
+        /// Подсказка в поле своего ответа.
+        var fieldHint: String { options.isEmpty ? "Свой ответ" : "Свой ответ или уточнение" }
+
         func plain(_ text: String) -> String { isMarkdown ? text.withoutMarkdown : text }
     }
 
@@ -676,33 +679,47 @@ nonisolated struct QuestionForm: Hashable, Sendable {
     let interactionId: String
     let questions: [PendingInteraction.Question]
     private(set) var index = 0
-    private(set) var answers: [String: PendingInteraction.Answer] = [:]
+    private var choices: [String: [String]] = [:]
+    private var comments: [String: String] = [:]
 
     init(interactionId: String, questions: [PendingInteraction.Question]) {
         self.interactionId = interactionId
         self.questions = questions
-        for question in questions { if let value = question.recommended { answers[question.id] = .init(selected: [value]) } }
+        for question in questions { if let value = question.recommended { choices[question.id] = [value] } }
     }
 
     var question: PendingInteraction.Question { questions[index] }
     var isLast: Bool { index == questions.count - 1 }
-    var selected: [String] { answers[question.id]?.selected ?? [] }
-    var canContinue: Bool { !question.isRequired || !selected.isEmpty || answers[question.id]?.text != nil }
+    var selected: [String] { choices[question.id] ?? [] }
+    /// Свои слова к текущему вопросу, как набраны.
+    var comment: String { comments[question.id] ?? "" }
+    var canContinue: Bool { !question.isRequired || answers[question.id] != nil }
 
+    /// Вариант и свои слова уходят вместе. Вопросов без ответа здесь нет.
+    var answers: [String: PendingInteraction.Answer] {
+        var result: [String: PendingInteraction.Answer] = [:]
+        for question in questions {
+            let selected = choices[question.id] ?? []
+            let text = comments[question.id]?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            if !selected.isEmpty || text != nil { result[question.id] = .init(selected: selected, text: text) }
+        }
+        return result
+    }
+
+    /// Повторное нажатие снимает выбор: тогда отвечают только своими словами.
     mutating func toggle(_ value: String) {
         var selected = selected
-        if question.isMultiple {
-            if let index = selected.firstIndex(of: value) { selected.remove(at: index) } else { selected.append(value) }
+        if let index = selected.firstIndex(of: value) {
+            selected.remove(at: index)
+        } else if question.isMultiple {
+            selected.append(value)
         } else {
             selected = [value]
         }
-        answers[question.id] = .init(selected: selected)
+        choices[question.id] = selected
     }
 
-    /// Свои слова заменяют выбор, кроме вопроса с несколькими вариантами: там они его дополняют.
-    mutating func write(_ text: String) {
-        answers[question.id] = .init(selected: question.isMultiple ? selected : [], text: text)
-    }
+    mutating func comment(_ text: String, at index: Int) { comments[questions[index].id] = text }
 
     /// `true`, если вопросы кончились и пора отвечать.
     mutating func advance() -> Bool {

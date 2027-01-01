@@ -389,7 +389,13 @@ final class AppModel {
             load: { try await api.interactions(thread: $0) },
             resolve: { try await api.resolve($0, with: $1) },
             answerDecision: { try await api.answerDecision($0, $1, with: $2) },
-            cancel: { try await api.cancel($0) }
+            cancel: { try await api.cancel($0) },
+            draft: { [weak self] in self?.draft(for: $0) ?? "" },
+            keep: { [weak self] in self?.setDraft($0, for: $1) },
+            forget: { [weak self] in
+                self?.setDraft("", for: $0)
+                self?.dictation.discard($0)
+            }
         ))
         interactions?.refresh()
         queue = QueueStore(threadId: thread.id, source: .init(

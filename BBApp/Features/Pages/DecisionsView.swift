@@ -74,15 +74,13 @@ private struct DecisionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let context = decision.context { QuestionText(text: context, isMarkdown: true).font(.bb(.subheadline)).foregroundStyle(BBColor.secondary).textSelection(.enabled) }
+            if let context = decision.context { QuestionContext(text: context, isMarkdown: true) }
             ForEach(decision.questions) { question in
                 if question != decision.questions.first { BBColor.line.frame(height: 1) }
-                QuestionText(text: question.prompt, isMarkdown: question.isMarkdown).font(.bb(.title3, .semibold)).foregroundStyle(BBColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
+                QuestionHeading(question: question)
                 QuestionPictures(pictures: question.pictures)
                 VStack(spacing: 0) { PageRows(items: question.options) { option($0, question) } }
-                CommentField(key: "decision-\(decision.id)-\(question.id)", text: comment(question))
+                AnswerField(key: "decision-\(decision.id)-\(question.id)", placeholder: question.fieldHint, text: comment(question))
             }
             MainButton(title: "Ответить", isBusy: isSending) { Task { await model.pages.answer(decision) } }.disabled(!form.canSend)
         }
@@ -113,38 +111,6 @@ private struct DecisionCard: View {
             var next = form
             next.comments[question.id] = text
             model.pages.forms[decision.id] = next
-        }
-    }
-}
-
-/// Свои слова к ответу: текстом или голосом.
-private struct CommentField: View {
-    @Environment(AppModel.self) private var model
-    let key: String
-    @Binding var text: String
-
-    var body: some View {
-        Group {
-            if let state = model.dictation.states[key] {
-                DictationBar(state: state, levels: model.dictation.levels, finish: { model.dictation.finish(key, sends: $0) },
-                             retry: { model.dictation.retry(key) }, discard: { model.dictation.discard(key) })
-            } else {
-                HStack(alignment: .bottom, spacing: 10) {
-                    TextField("Свой ответ или уточнение", text: $text, axis: .vertical).lineLimit(1...6).font(.bb(.body))
-                        .padding(.vertical, 13)
-                        .accessibilityIdentifier("decision-comment")
-                    Button { Task { await model.dictation.start(key) } } label: { Icon("ui-mic").foregroundStyle(BBColor.text).frame(width: 30, height: 48).contentShape(.rect) }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Надиктовать")
-                }
-                .padding(.leading, 16)
-                .padding(.trailing, 9)
-                .background(BBColor.background, in: .rect(cornerRadius: 24, style: .continuous))
-            }
-        }
-        .onChange(of: model.dictation.results[key], initial: true) {
-            guard let result = model.dictation.take(key) else { return }
-            text = [text.trimmingCharacters(in: .whitespacesAndNewlines), result.text].filter { !$0.isEmpty }.joined(separator: " ")
         }
     }
 }
